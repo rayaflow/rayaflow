@@ -1,0 +1,283 @@
+// node test.mjs — checks the engine, the SDK's snapshot mode and the live server.
+import { hash32, bucket, evaluate, evaluateAll } from './engine.mjs';
+import { spawn } from 'node:child_process';
+import { readFileSync, rmSync } from 'node:fs';
+import assert from 'node:assert';
+
+let pass = 0;
+const fails = [];
+function check(name, fn) {
+  try { fn(); pass++; console.log('ok   ' + name); }
+  catch (err) { fails.push(name + ': ' + err.message); console.log('FAIL ' + name + ' -> ' + err.message); }
+}
+
+// ---------------------------------------------------------------- engine
+
+check('hash is stable across runs', () => {
+  assert.equal(hash32('a'), 3826002220);
+  assert.equal(hash32(''), 2166136261);
+  assert.equal(hash32('hello'), hash32('hello'));
+});
+
+check('bucket stays inside 0..99', () => {
+  for (let i = 0; i < 500; i++) {
+    const b = bucket('flag-' + i, 'u_' + i);
+    assert.ok(b >= 0 && b < 100, 'bucket out of range: ' + b);
+  }
+});
+
+check('on and off ignore the user', () => {
+  assert.equal(evaluate({ key: 'a', state: 'on' }, ''), true);
+  assert.equal(evaluate({ key: 'a', state: 'off' }, 'u_1'), false);
+});
+
+check('percent 0 is always off, percent 100 always on', () => {
+  assert.equal(evaluate({ key: 'a', state: 'percent', percent: 0 }, 'u_1'), false);
+  assert.equal(evaluate({ key: 'a', state: 'percent', percent: 100 }, 'u_1'), true);
+});
+
+check('a 20 percent rollout lands near 20 percent of users', () => {
+  const flag = { key: 'checkout-v2', state: 'percent', percent: 20 };
+  let on = 0;
+  const n = 20000;
+  for (let i = 0; i < n; i++) if (evaluate(flag, 'user-' + i)) on++;
+  const share = on / n;
+  assert.ok(share > 0.18 && share < 0.22, 'share was ' + share.toFixed(3));
+});
+
+check('one flag does not move another flag bucket', () => {
+  const a = { key: 'a', state: 'percent', percent: 50 };
+  const b = { key: 'b', state: 'percent', percent: 50 };
+  const user = 'u_42';
+  const before = evaluate(a, user);
+  evaluate(b, user);
+  assert.equal(evaluate(a, user), before);
+});
+
+check('list matches only named users', () => {
+  const flag = { key: 'a', state: 'list', users: ['u_1', 'u_2'] };
+  assert.equal(evaluate(flag, 'u_1'), true);
+  assert.equal(evaluate(flag, 'u_3'), false);
+});
+
+check('no user id means no targeting', () => {
+  assert.equal(evaluate({ key: 'a', state: 'percent', percent: 100 }, ''), false);
+  assert.equal(evaluate({ key: 'a', state: 'list', users: [''] }, ''), false);
+});
+
+check('evaluateAll covers every flag', () => {
+  const out = evaluateAll([
+    { key: 'a', state: 'on' },
+    { key: 'b', state: 'off' }
+  ], 'u_1');
+  assert.deepEqual(out, { a: true, b: false });
+});
+
+// ------------------------------------------------------------------- sdk
+
+check('sdk snapshot answers exactly like the engine', async () => {});
+const sdkSource = readFileSync(new URL('./sdk.js', import.meta.url), 'utf8');
+const fakeScript = {
+  src: 'https://flags.example.com/sdk.js',
+  dataset: { user: 'u_77' }
+};
+const sandbox = {
+  document: { currentScript: fakeScript, getElementById: () => null, getElementsByTagName: () => [] },
+  localStorage: { getItem: () => null, setItem: () => {} },
+  fetch: () => Promise.reject(new Error('offline')),
+  setTimeout, clearTimeout, URL, console
+};
+const runSdk = new Function('window', 'document', 'localStorage', 'fetch', 'setTimeout', 'clearTimeout', 'URL', 'console',
+  sdkSource + '\nreturn window.Rayaflow;');
+const Rayaflow = runSdk(sandbox, sandbox.document, sandbox.localStorage, sandbox.fetch, setTimeout, clearTimeout, URL, console);
+
+check('sdk default is off before any answer', () => {
+  assert.equal(Rayaflow.isOn('anything'), false);
+  assert.equal(Rayaflow.isOn('anything', true), true);
+});
+
+check('sdk snapshot matches the engine for 200 users', () => {
+  const flags = [
+    { key: 'checkout-v2', state: 'percent', percent: 30 },
+    { key: 'always', state: 'on' },
+    { key: 'named', state: 'list', users: ['u_77'] }
+  ];
+  for (let i = 0; i < 200; i++) {
+    const user = 'u_' + i;
+    const viaSdk = (() => {
+      const s = new Function('window', 'document', 'localStorage', 'fetch', 'setTimeout', 'clearTimeout', 'URL', 'console',
+        sdkSource + '\nreturn window.Rayaflow;');
+      const instance = s({
+        document: { currentScript: { src: 'https://x.test/sdk.js', dataset: { user } }, getElementById: () => null, getElementsByTagName: () => [] },
+        localStorage: { getItem: () => null, setItem: () => {} },
+        fetch: () => Promise.reject(new Error('offline')),
+        setTimeout, clearTimeout, URL, console
+      }, { currentScript: { src: 'https://x.test/sdk.js', dataset: { user } }, getElementById: () => null, getElementsByTagName: () => [] }, { getItem: () => null, setItem: () => {} }, () => Promise.reject(new Error('offline')), setTimeout, clearTimeout, URL, console);
+      instance.snapshot({ flags });
+      return instance.all();
+    })();
+    const viaEngine = evaluateAll(flags, user);
+    assert.deepEqual(viaSdk, viaEngine, 'mismatch for ' + user);
+  }
+});
+
+// ---------------------------------------------------------------- server
+
+const PORT = 8799;
+const DATA = '/tmp/raya-test-flags.json';
+try { rmSync(DATA); } catch (err) {}
+const child = spawn(process.execPath, ['server.js'], {
+  cwd: new URL('.', import.meta.url).pathname,
+  env: Object.assign({}, process.env, { PORT: String(PORT), RAYAFLOW_DATA: DATA, RAYAFLOW_TOKEN: 'adm_test' }),
+  stdio: ['ignore', 'pipe', 'pipe']
+});
+let log = '';
+child.stdout.on('data', (d) => { log += d; });
+child.stderr.on('data', (d) => { log += d; });
+
+const base = 'http://127.0.0.1:' + PORT;
+const auth = { Authorization: 'Bearer adm_test', 'Content-Type': 'application/json' };
+
+async function waitForServer() {
+  for (let i = 0; i < 60; i++) {
+    try {
+      const res = await fetch(base + '/api/health');
+      if (res.ok) return true;
+    } catch (err) { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
+}
+
+const up = await waitForServer();
+if (!up) {
+  console.log('FAIL server did not start\n' + log);
+  fails.push('server start');
+} else {
+  const get = async (path, headers) => {
+    const res = await fetch(base + path, { headers });
+    const text = await res.text();
+    return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null };
+  };
+
+  const created = await fetch(base + '/api/admin/flags', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'checkout-v2', name: 'الدفع الجديد', state: 'percent', percent: 40 })
+  }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  check('create flag needs the token and works with it', () => {
+    assert.equal(created.status, 201);
+    assert.equal(created.body.flag.key, 'checkout-v2');
+  });
+
+  const noAuth = await fetch(base + '/api/admin/flags', { method: 'POST', body: '{}' });
+  check('write without a token is refused', () => assert.equal(noAuth.status, 401));
+
+  const dup = await fetch(base + '/api/admin/flags', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'checkout-v2', state: 'on' })
+  });
+  check('duplicate key is refused', () => assert.equal(dup.status, 409));
+
+  const bad = await fetch(base + '/api/admin/flags', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'has space', state: 'on' })
+  });
+  check('invalid key is refused', () => assert.equal(bad.status, 400));
+
+  const one = await get('/api/evaluate?key=checkout-v2&user=u_1');
+  check('evaluate returns the answer and the reason', () => {
+    assert.equal(one.status, 200);
+    assert.equal(typeof one.body.enabled, 'boolean');
+    assert.ok(['in-rollout', 'outside-rollout'].includes(one.body.reason), one.body.reason);
+  });
+
+  const all = await get('/api/flags?user=u_1');
+  check('flags endpoint returns a map for the user', () => {
+    assert.equal(all.status, 200);
+    assert.equal(typeof all.body.flags['checkout-v2'], 'boolean');
+    assert.ok(all.headers.get('etag'));
+    assert.match(all.headers.get('cache-control') || '', /max-age=15/);
+  });
+
+  const cached = await fetch(base + '/api/flags?user=u_1', { headers: { 'If-None-Match': all.headers.get('etag') } });
+  check('repeat request with the same tag answers 304', () => assert.equal(cached.status, 304));
+
+  const patched = await fetch(base + '/api/admin/flags/checkout-v2', {
+    method: 'PATCH', headers: auth, body: JSON.stringify({ state: 'on' })
+  }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  check('patch switches a flag on', () => {
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.flag.state, 'on');
+  });
+
+  const nowOn = await get('/api/evaluate?key=checkout-v2&user=u_9');
+  check('the switch takes effect on the next read', () => {
+    assert.equal(nowOn.body.enabled, true);
+    assert.equal(nowOn.body.reason, 'on-for-everyone');
+  });
+
+  const missing = await get('/api/evaluate?key=nope&user=u_1');
+  check('unknown flag is a 404, not a silent false', () => assert.equal(missing.status, 404));
+
+  const listFlag = await fetch(base + '/api/admin/flags', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'beta-list', state: 'list', users: ['u_alpha', 'u_beta'] })
+  });
+  check('a list flag can be created', () => assert.equal(listFlag.status, 201));
+
+  const cfgBefore = await get('/api/config');
+  await fetch(base + '/api/admin/flags/beta-list', {
+    method: 'PATCH', headers: auth, body: JSON.stringify({ state: 'off' })
+  });
+  const cfgAfter = await get('/api/config');
+  check('config updatedAt moves with a change', () => {
+    assert.notEqual(cfgBefore.body.updatedAt, cfgAfter.body.updatedAt);
+    assert.ok(cfgAfter.body.version > cfgBefore.body.version);
+  });
+
+  const config = await get('/api/config');
+  check('public config carries the flag definitions', () => {
+    assert.equal(config.status, 200);
+    assert.equal(config.body.flags[0].key, 'checkout-v2');
+  });
+
+  check('public config never carries user identifiers', async () => {
+    const raw = JSON.stringify(config.body);
+    assert.ok(raw.indexOf('u_alpha') === -1, 'config leaked a user id');
+    assert.ok(raw.indexOf('u_beta') === -1, 'config leaked a user id');
+    const beta = config.body.flags.find((f) => f.key === 'beta-list');
+    assert.ok(beta, 'list flag missing from config');
+    assert.deepEqual(Object.keys(beta).sort(), ['key', 'state'], 'list flag exposes more than key and state');
+  });
+
+  const page = await fetch(base + '/');
+  const pageText = await page.text();
+  check('dashboard page is served', () => {
+    assert.equal(page.status, 200);
+    assert.match(pageText, /Rayaflow/);
+  });
+
+  const sdk = await fetch(base + '/sdk.js');
+  const sdkText = await sdk.text();
+  check('sdk is served', () => {
+    assert.equal(sdk.status, 200);
+    assert.match(sdkText, /window.Rayaflow/);
+  });
+
+  const del = await fetch(base + '/api/admin/flags/checkout-v2', { method: 'DELETE', headers: auth });
+  check('delete removes the flag', () => assert.equal(del.status, 200));
+
+  const after = await get('/api/flags?user=u_1');
+  check('deleted flag is gone from the map', () => {
+    assert.equal(after.body.flags['checkout-v2'], undefined);
+    assert.equal(typeof after.body.flags['beta-list'], 'boolean');
+  });
+
+  child.kill();
+}
+
+console.log('\n' + pass + ' passed, ' + fails.length + ' failed');
+if (fails.length) {
+  console.log(fails.join('\n'));
+  process.exit(1);
+}

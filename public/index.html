@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rayaflow — رايات الميزات</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">Rayaflow <span class="ver">v1</span></div>
+  <div class="status" id="status">جارٍ الاتصال…</div>
+</header>
+
+<main>
+  <section class="card" id="auth-card">
+    <h2>مفتاح الإدارة</h2>
+    <p class="hint">على سيرفرك: المفتاح بيطلع في التيرمنال أول تشغيل، وفي ملف <code>.rayaflow-token</code> جنبه. على Cloudflare: هو السر <code>ADMIN_TOKEN</code>.</p>
+    <form id="auth-form">
+      <input id="token" type="password" placeholder="adm_..." autocomplete="off">
+      <button type="submit">اتصال</button>
+    </form>
+  </section>
+
+  <section class="card" id="new-card">
+    <h2>راية جديدة</h2>
+    <form id="new-form" class="grid">
+      <label>المفتاح<input id="new-key" placeholder="new-checkout" required></label>
+      <label>الاسم<input id="new-name" placeholder="الدفع الجديد"></label>
+      <label>الحالة
+        <select id="new-state">
+          <option value="off">مقفولة للكل</option>
+          <option value="on">مفتوحة للكل</option>
+          <option value="percent">نسبة من المستخدمين</option>
+          <option value="list">قائمة أسماء</option>
+        </select>
+      </label>
+      <button type="submit">أضف</button>
+    </form>
+    <p class="error" id="new-error"></p>
+  </section>
+
+  <section class="card">
+    <div class="row-between">
+      <h2>الرايات</h2>
+      <span class="count" id="count"></span>
+    </div>
+    <div id="flags"></div>
+  </section>
+
+  <section class="card">
+    <h2>اختبر راية لمستخدم</h2>
+    <form id="test-form" class="inline">
+      <input id="test-user" placeholder="u_123" value="u_123">
+      <button type="submit">اختبر</button>
+    </form>
+    <div id="test-out" class="test-out"><p class="hint">اكتب معرّف مستخدم واضغط اختبر.</p></div>
+  </section>
+
+  <section class="card">
+    <h2>السطر اللي بيلزقه المطوّر</h2>
+    <pre id="sdk-line" dir="ltr"></pre>
+    <button type="button" id="copy-sdk">انسخ</button>
+  </section>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>

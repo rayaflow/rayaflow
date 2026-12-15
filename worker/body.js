@@ -1,0 +1,271 @@
+// Body of the Rayaflow Cloudflare Worker build. build-worker.mjs prepends the
+// dashboard, SDK and stylesheet as string constants, then writes worker.js.
+
+const STATES = ['on', 'off', 'percent', 'list'];
+const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const CONFIG_KEY = 'config';
+
+// ---------------------------------------------------------------- engine
+
+function hash32(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function bucket(key, userId) {
+  return hash32(key + ':' + userId) % 100;
+}
+
+function evaluate(flag, userId) {
+  if (!flag) return false;
+  if (flag.state === 'on') return true;
+  if (flag.state === 'off') return false;
+  if (!userId) return false;
+  if (flag.state === 'percent') return bucket(flag.key, userId) < (flag.percent || 0);
+  if (flag.state === 'list') return (flag.users || []).indexOf(userId) !== -1;
+  return false;
+}
+
+function reason(flag, userId) {
+  if (!flag) return 'unknown-flag';
+  if (flag.state === 'on') return 'on-for-everyone';
+  if (flag.state === 'off') return 'off-for-everyone';
+  if (!userId) return 'no-user-id';
+  if (flag.state === 'percent') {
+    return bucket(flag.key, userId) < (flag.percent || 0) ? 'in-rollout' : 'outside-rollout';
+  }
+  if (flag.state === 'list') {
+    return (flag.users || []).indexOf(userId) !== -1 ? 'named-user' : 'not-in-list';
+  }
+  return 'unknown-state';
+}
+
+// ----------------------------------------------------------------- store
+
+async function readConfig(env) {
+  const raw = await env.FLAGS.get(CONFIG_KEY);
+  if (!raw) return { version: 0, updatedAt: new Date(0).toISOString(), flags: [] };
+  try {
+    const parsed = JSON.parse(raw);
+    return { version: parsed.version || 0, updatedAt: parsed.updatedAt || '', flags: Array.isArray(parsed.flags) ? parsed.flags : [] };
+  } catch (err) {
+    return { version: 0, updatedAt: new Date(0).toISOString(), flags: [] };
+  }
+}
+
+async function writeConfig(env, config) {
+  const next = {
+    version: (config.version || 0) + 1,
+    updatedAt: new Date().toISOString(),
+    flags: config.flags
+  };
+  await env.FLAGS.put(CONFIG_KEY, JSON.stringify(next));
+  return next;
+}
+
+// Public config: enough to evaluate, nothing about people.
+function configFlag(flag) {
+  const out = { key: flag.key, state: flag.state };
+  if (flag.state === 'percent') out.percent = flag.percent;
+  return out;
+}
+
+function publicFlag(flag) {
+  return {
+    key: flag.key,
+    name: flag.name,
+    description: flag.description || '',
+    state: flag.state,
+    percent: flag.state === 'percent' ? flag.percent : undefined,
+    users: flag.state === 'list' ? flag.users : undefined
+  };
+}
+
+function clean(input, existing) {
+  const flag = Object.assign({}, existing || {});
+  if (typeof input.key === 'string') flag.key = input.key.trim();
+  if (typeof input.name === 'string') flag.name = input.name.trim().slice(0, 120);
+  if (typeof input.description === 'string') flag.description = input.description.trim().slice(0, 500);
+  if (typeof input.state === 'string') flag.state = input.state;
+  if (input.percent !== undefined) flag.percent = Math.max(0, Math.min(100, Math.round(Number(input.percent) || 0)));
+  if (input.users !== undefined) {
+    const list = Array.isArray(input.users) ? input.users : String(input.users).split(/[\s,]+/);
+    flag.users = list.map((one) => String(one).trim()).filter(Boolean).slice(0, 5000);
+  }
+  if (!flag.name) flag.name = flag.key;
+  if (!flag.state) flag.state = 'off';
+  if (flag.state === 'percent' && flag.percent === undefined) flag.percent = 0;
+  if (flag.state === 'list' && !Array.isArray(flag.users)) flag.users = [];
+  return flag;
+}
+
+function validate(flag) {
+  if (!KEY_RE.test(flag.key || '')) return 'flag key must be 1 to 64 characters: letters, numbers, dot, dash or underscore';
+  if (STATES.indexOf(flag.state) === -1) return 'state must be one of on, off, percent, list';
+  if (flag.state === 'percent' && !(flag.percent >= 0 && flag.percent <= 100)) return 'percent must be 0 to 100';
+  return null;
+}
+
+// ------------------------------------------------------------------ http
+
+function json(body, code, headers) {
+  return new Response(JSON.stringify(body), {
+    status: code || 200,
+    headers: Object.assign({
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store'
+    }, headers || {})
+  });
+}
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, If-None-Match',
+  'Access-Control-Expose-Headers': 'ETag',
+  'Access-Control-Max-Age': '86400'
+};
+
+function text(body, type) {
+  return new Response(body, {
+    status: 200,
+    headers: Object.assign({ 'Content-Type': type, 'Cache-Control': 'no-cache' }, CORS)
+  });
+}
+
+function etagOf(flags) {
+  return '"' + hash32(JSON.stringify(flags)).toString(16) + '"';
+}
+
+async function authorized(req, env) {
+  const expected = env.ADMIN_TOKEN || '';
+  if (!expected) return false;
+  const given = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  if (given.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < given.length; i++) diff |= given.charCodeAt(i) ^ expected.charCodeAt(i);
+  return diff === 0;
+}
+
+async function handle(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: CORS });
+  }
+
+  if (path === '/sdk.js') return text(SDK_JS, 'application/javascript; charset=utf-8');
+  if (path === '/app.js') return text(APP_JS, 'application/javascript; charset=utf-8');
+  if (path === '/style.css') return text(STYLE_CSS, 'text/css; charset=utf-8');
+  if (path === '/' || path === '/index.html') {
+    return new Response(DASHBOARD_HTML, {
+      status: 200,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }
+    });
+  }
+
+  if (path === '/api/health') {
+    const config = await readConfig(env);
+    return json({ ok: true, flags: config.flags.length, version: config.version, runtime: 'worker' }, 200, CORS);
+  }
+
+  if (path === '/api/flags' && request.method === 'GET') {
+    const config = await readConfig(env);
+    const user = url.searchParams.get('user') || '';
+    const tag = etagOf(config.flags);
+    if (request.headers.get('If-None-Match') === tag) {
+      return new Response(null, { status: 304, headers: Object.assign({ ETag: tag, 'Cache-Control': 'public, max-age=15' }, CORS) });
+    }
+    const flags = {};
+    for (const flag of config.flags) flags[flag.key] = evaluate(flag, user);
+    return json({ user, version: config.version, updatedAt: config.updatedAt, flags }, 200, Object.assign({
+      ETag: tag,
+      'Cache-Control': 'public, max-age=15, stale-while-revalidate=60'
+    }, CORS));
+  }
+
+  if (path === '/api/evaluate' && request.method === 'GET') {
+    const config = await readConfig(env);
+    const key = url.searchParams.get('key') || '';
+    const user = url.searchParams.get('user') || '';
+    const flag = config.flags.find((one) => one.key === key);
+    if (!flag) return json({ error: 'unknown flag', key }, 404, CORS);
+    return json({
+      key,
+      user,
+      enabled: evaluate(flag, user),
+      reason: reason(flag, user),
+      version: config.version
+    }, 200, Object.assign({ 'Cache-Control': 'public, max-age=15' }, CORS));
+  }
+
+  if (path === '/api/config' && request.method === 'GET') {
+    const config = await readConfig(env);
+    return json({ version: config.version, updatedAt: config.updatedAt, flags: config.flags.map(configFlag) }, 200, Object.assign({ 'Cache-Control': 'public, max-age=15' }, CORS));
+  }
+
+  if (path.startsWith('/api/admin')) {
+    if (!(await authorized(request, env))) return json({ error: 'admin token required' }, 401, CORS);
+
+    const config = await readConfig(env);
+    const parts = path.split('/').filter(Boolean);
+    const key = parts.length === 4 ? decodeURIComponent(parts[3]) : '';
+
+    if (path === '/api/admin/flags' && request.method === 'GET') {
+      return json({ version: config.version, updatedAt: config.updatedAt, flags: config.flags.map(publicFlag) }, 200, CORS);
+    }
+
+    if (path === '/api/admin/flags' && request.method === 'POST') {
+      let body;
+      try {
+        body = await request.json();
+      } catch (err) {
+        return json({ error: 'invalid JSON' }, 400, CORS);
+      }
+      const flag = clean(body, { createdAt: new Date().toISOString() });
+      const problem = validate(flag);
+      if (problem) return json({ error: problem }, 400, CORS);
+      if (config.flags.some((one) => one.key === flag.key)) return json({ error: 'a flag with that key already exists' }, 409, CORS);
+      const next = await writeConfig(env, { flags: config.flags.concat([flag]), version: config.version });
+      return json({ flag: publicFlag(flag), version: next.version }, 201, CORS);
+    }
+
+    if (key && request.method === 'PATCH') {
+      const existing = config.flags.find((one) => one.key === key);
+      if (!existing) return json({ error: 'unknown flag', key }, 404, CORS);
+      let body;
+      try {
+        body = await request.json();
+      } catch (err) {
+        return json({ error: 'invalid JSON' }, 400, CORS);
+      }
+      const next = clean(Object.assign({}, body, { key: existing.key }), existing);
+      const problem = validate(next);
+      if (problem) return json({ error: problem }, 400, CORS);
+      next.updatedAt = new Date().toISOString();
+      const saved = await writeConfig(env, { flags: config.flags.map((one) => (one.key === key ? next : one)), version: config.version });
+      return json({ flag: publicFlag(next), version: saved.version }, 200, CORS);
+    }
+
+    if (key && request.method === 'DELETE') {
+      if (!config.flags.some((one) => one.key === key)) return json({ error: 'unknown flag', key }, 404, CORS);
+      const saved = await writeConfig(env, { flags: config.flags.filter((one) => one.key !== key), version: config.version });
+      return json({ deleted: key, version: saved.version }, 200, CORS);
+    }
+
+    return json({ error: 'not found' }, 404, CORS);
+  }
+
+  return json({ error: 'not found' }, 404, CORS);
+}
+
+export default {
+  fetch(request, env) {
+    return handle(request, env).catch((err) => json({ error: 'worker error', detail: String((err && err.message) || err) }, 500, CORS));
+  }
+};

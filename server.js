@@ -1,0 +1,394 @@
+#!/usr/bin/env node
+'use strict';
+
+// Rayaflow. Feature flags you run yourself. MIT.
+// No dependencies. Node 18 or newer.
+//
+//   node server.js          ->  http://localhost:8787
+//
+// Environment:
+//   PORT             port to listen on (default 8787)
+//   RAYAFLOW_TOKEN   admin token for writes (otherwise generated into .rayaflow-token)
+//   RAYAFLOW_DATA    path of the flags file (default ./flags.json)
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const engine = require('./engine.js');
+
+const PORT = Number(process.env.PORT || 8787);
+const ROOT = __dirname;
+const DATA_FILE = process.env.RAYAFLOW_DATA || process.env.RAYA_DATA || path.join(ROOT, 'flags.json');
+const TOKEN_FILE = path.join(ROOT, '.rayaflow-token');
+const STATES = ['on', 'off', 'percent', 'list'];
+const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+// ------------------------------------------------------------------ storage
+
+let db = { flags: [], version: 1, updatedAt: new Date().toISOString() };
+
+function load() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    db = {
+      flags: Array.isArray(parsed.flags) ? parsed.flags : [],
+      version: Number(parsed.version) || 1,
+      updatedAt: parsed.updatedAt || new Date().toISOString()
+    };
+  } catch (err) {
+    db = { flags: [], version: 1, updatedAt: new Date().toISOString() };
+  }
+}
+
+function save() {
+  db.version = (db.version || 0) + 1;
+  db.updatedAt = new Date().toISOString();
+  const tmp = DATA_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 2) + '\n');
+  fs.renameSync(tmp, DATA_FILE);
+}
+
+function adminToken() {
+  if (process.env.RAYAFLOW_TOKEN) return process.env.RAYAFLOW_TOKEN;
+  if (process.env.RAYA_TOKEN) return process.env.RAYA_TOKEN;
+  try {
+    const saved = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+    if (saved) return saved;
+  } catch (err) {
+    // first run
+  }
+  const fresh = 'adm_' + crypto.randomBytes(16).toString('hex');
+  fs.writeFileSync(TOKEN_FILE, fresh + '\n', { mode: 0o600 });
+  return fresh;
+}
+
+const TOKEN = adminToken();
+
+// ------------------------------------------------------------------- helpers
+
+function send(res, code, body, headers) {
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  res.writeHead(code, Object.assign({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(text),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
+  }, headers || {}));
+  res.end(text);
+}
+
+function cors(res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, If-None-Match');
+  res.setHeader('Access-Control-Expose-Headers', 'ETag');
+  res.setHeader('Access-Control-Max-Age', '86400');
+}
+
+function authorized(req) {
+  const header = req.headers.authorization || '';
+  const given = header.replace(/^Bearer\s+/i, '').trim();
+  if (!given || given.length !== TOKEN.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(TOKEN));
+  } catch (err) {
+    return false;
+  }
+}
+
+function readBody(req) {
+  return new Promise(function (resolve, reject) {
+    let raw = '';
+    req.on('data', function (chunk) {
+      raw += chunk;
+      if (raw.length > 100000) reject(new Error('body too large'));
+    });
+    req.on('end', function () {
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch (err) {
+        reject(new Error('invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function clean(input, existing) {
+  const flag = Object.assign({}, existing || {});
+  if (typeof input.key === 'string') flag.key = input.key.trim();
+  if (typeof input.name === 'string') flag.name = input.name.trim().slice(0, 120);
+  if (typeof input.description === 'string') flag.description = input.description.trim().slice(0, 500);
+  if (typeof input.state === 'string') flag.state = input.state;
+  if (input.percent !== undefined) flag.percent = Math.max(0, Math.min(100, Math.round(Number(input.percent) || 0)));
+  if (input.users !== undefined) {
+    const list = Array.isArray(input.users) ? input.users : String(input.users).split(/[\s,]+/);
+    flag.users = list.map(function (u) { return String(u).trim(); }).filter(Boolean).slice(0, 5000);
+  }
+  if (!flag.name) flag.name = flag.key;
+  if (!flag.state) flag.state = 'off';
+  if (flag.state === 'percent' && flag.percent === undefined) flag.percent = 0;
+  if (flag.state === 'list' && !Array.isArray(flag.users)) flag.users = [];
+  return flag;
+}
+
+function validate(flag) {
+  if (!KEY_RE.test(flag.key || '')) return 'flag key must be 1 to 64 characters: letters, numbers, dot, dash or underscore';
+  if (STATES.indexOf(flag.state) === -1) return 'state must be one of on, off, percent, list';
+  if (flag.state === 'percent' && !(flag.percent >= 0 && flag.percent <= 100)) return 'percent must be 0 to 100';
+  return null;
+}
+
+function findFlag(key) {
+  for (let i = 0; i < db.flags.length; i++) {
+    if (db.flags[i].key === key) return db.flags[i];
+  }
+  return null;
+}
+
+// What the public config may carry: enough to evaluate, nothing about people.
+// A list flag's user ids never leave the admin endpoint.
+function configFlag(flag) {
+  const out = { key: flag.key, state: flag.state };
+  if (flag.state === 'percent') out.percent = flag.percent;
+  return out;
+}
+
+function publicFlag(flag) {
+  return {
+    key: flag.key,
+    name: flag.name,
+    description: flag.description || '',
+    state: flag.state,
+    percent: flag.state === 'percent' ? flag.percent : undefined,
+    users: flag.state === 'list' ? flag.users : undefined
+  };
+}
+
+function flagsPayload() {
+  return {
+    version: db.version,
+    updatedAt: db.updatedAt,
+    flags: db.flags.map(publicFlag)
+  };
+}
+
+function etagFor() {
+  return '"' + crypto.createHash('sha1')
+    .update(JSON.stringify(db.flags))
+    .digest('hex')
+    .slice(0, 20) + '"';
+}
+
+// -------------------------------------------------------------------- static
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8'
+};
+
+function serveFile(res, filePath) {
+  fs.readFile(filePath, function (err, data) {
+    if (err) {
+      send(res, 404, { error: 'not found' });
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream',
+      'Content-Length': data.length,
+      'Cache-Control': 'no-cache'
+    });
+    res.end(data);
+  });
+}
+
+function staticPath(urlPath) {
+  let rel = urlPath === '/' ? '/index.html' : urlPath;
+  if (rel === '/sdk.js') return path.join(ROOT, 'sdk.js');
+  const safe = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
+  const full = path.join(ROOT, 'public', safe);
+  if (!full.startsWith(path.join(ROOT, 'public'))) return null;
+  return full;
+}
+
+// -------------------------------------------------------------------- routes
+
+async function handle(req, res) {
+  const url = new URL(req.url, 'http://localhost');
+  const parts = url.pathname.split('/').filter(Boolean);
+
+  cors(res);
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  // public: every flag for one user, cacheable
+  if (url.pathname === '/api/flags' && req.method === 'GET') {
+    const userId = url.searchParams.get('user') || '';
+    const etag = etagFor();
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { ETag: etag, 'Cache-Control': 'public, max-age=15, must-revalidate' });
+      res.end();
+      return;
+    }
+    send(res, 200, {
+      user: userId,
+      version: db.version,
+      updatedAt: db.updatedAt,
+      flags: engine.evaluateAll(db.flags, userId)
+    }, {
+      ETag: etag,
+      'Cache-Control': 'public, max-age=15, stale-while-revalidate=60'
+    });
+    return;
+  }
+
+  // public: one flag, with the reason
+  if (url.pathname === '/api/evaluate' && req.method === 'GET') {
+    const key = url.searchParams.get('key') || '';
+    const userId = url.searchParams.get('user') || '';
+    const flag = findFlag(key);
+    if (!flag) {
+      send(res, 404, { error: 'unknown flag', key: key });
+      return;
+    }
+    send(res, 200, {
+      key: key,
+      user: userId,
+      enabled: engine.evaluate(flag, userId),
+      reason: engine.reason(flag, userId),
+      version: db.version
+    }, { 'Cache-Control': 'public, max-age=15, stale-while-revalidate=60' });
+    return;
+  }
+
+  // public: the snapshot the SDK can evaluate offline
+  if (url.pathname === '/api/config' && req.method === 'GET') {
+    send(res, 200, {
+      version: db.version,
+      updatedAt: db.updatedAt,
+      flags: db.flags.map(configFlag)
+    }, { 'Cache-Control': 'public, max-age=15' });
+    return;
+  }
+
+  if (url.pathname === '/api/health') {
+    send(res, 200, { ok: true, flags: db.flags.length, version: db.version });
+    return;
+  }
+
+  // admin
+  if (url.pathname.startsWith('/api/admin')) {
+    if (!authorized(req)) {
+      send(res, 401, { error: 'admin token required' });
+      return;
+    }
+
+    if (url.pathname === '/api/admin/flags' && req.method === 'GET') {
+      send(res, 200, flagsPayload());
+      return;
+    }
+
+    if (url.pathname === '/api/admin/flags' && req.method === 'POST') {
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (err) {
+        send(res, 400, { error: err.message });
+        return;
+      }
+      const flag = clean(body, { createdAt: new Date().toISOString() });
+      const problem = validate(flag);
+      if (problem) {
+        send(res, 400, { error: problem });
+        return;
+      }
+      if (findFlag(flag.key)) {
+        send(res, 409, { error: 'a flag with that key already exists' });
+        return;
+      }
+      db.flags.push(flag);
+      save();
+      send(res, 201, { flag: publicFlag(flag), version: db.version });
+      return;
+    }
+
+    if (parts.length === 4 && parts[3] && req.method === 'PATCH') {
+      const key = decodeURIComponent(parts[3]);
+      const existing = findFlag(key);
+      if (!existing) {
+        send(res, 404, { error: 'unknown flag', key: key });
+        return;
+      }
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (err) {
+        send(res, 400, { error: err.message });
+        return;
+      }
+      const next = clean(Object.assign({}, body, { key: existing.key }), existing);
+      const problem = validate(next);
+      if (problem) {
+        send(res, 400, { error: problem });
+        return;
+      }
+      next.updatedAt = new Date().toISOString();
+      db.flags = db.flags.map(function (f) { return f.key === key ? next : f; });
+      save();
+      send(res, 200, { flag: publicFlag(next), version: db.version });
+      return;
+    }
+
+    if (parts.length === 4 && parts[3] && req.method === 'DELETE') {
+      const key = decodeURIComponent(parts[3]);
+      if (!findFlag(key)) {
+        send(res, 404, { error: 'unknown flag', key: key });
+        return;
+      }
+      db.flags = db.flags.filter(function (f) { return f.key !== key; });
+      save();
+      send(res, 200, { deleted: key, version: db.version });
+      return;
+    }
+
+    send(res, 404, { error: 'not found' });
+    return;
+  }
+
+  if (req.method !== 'GET') {
+    send(res, 405, { error: 'method not allowed' });
+    return;
+  }
+
+  const file = staticPath(url.pathname);
+  if (!file) {
+    send(res, 404, { error: 'not found' });
+    return;
+  }
+  serveFile(res, file);
+}
+
+load();
+
+http.createServer(function (req, res) {
+  handle(req, res).catch(function (err) {
+    send(res, 500, { error: 'server error', detail: String(err && err.message || err) });
+  });
+}).listen(PORT, function () {
+  console.log('Rayaflow on http://localhost:' + PORT);
+  console.log('admin token: ' + TOKEN);
+  console.log('flags file: ' + DATA_FILE);
+});

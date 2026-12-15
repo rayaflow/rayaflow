@@ -1,0 +1,138 @@
+// Runs the Worker in Node with a stubbed KV, against the same expectations
+// as the Node server.
+import worker from './worker.js';
+import { evaluate, evaluateAll, hash32 } from '../engine.mjs';
+import assert from 'node:assert';
+
+let pass = 0;
+const fails = [];
+async function check(name, fn) {
+  try { await fn(); pass++; console.log('ok   ' + name); }
+  catch (err) { fails.push(name + ': ' + err.message); console.log('FAIL ' + name + ' -> ' + err.message); }
+}
+
+const store = new Map();
+const env = {
+  ADMIN_TOKEN: 'adm_test',
+  FLAGS: {
+    get: async (k) => (store.has(k) ? store.get(k) : null),
+    put: async (k, v) => { store.set(k, v); }
+  }
+};
+const base = 'https://flags.test';
+const call = (path, init) => worker.fetch(new Request(base + path, init), env);
+const auth = { Authorization: 'Bearer adm_test', 'Content-Type': 'application/json' };
+
+const created = await call('/api/admin/flags', {
+  method: 'POST', headers: auth,
+  body: JSON.stringify({ key: 'checkout-v2', name: 'الدفع الجديد', state: 'percent', percent: 40 })
+});
+await check('create needs the token and stores the flag', async () => {
+  assert.equal(created.status, 201);
+  const body = await created.json();
+  assert.equal(body.flag.key, 'checkout-v2');
+});
+
+await check('write without a token is refused', async () => {
+  const res = await call('/api/admin/flags', { method: 'POST', body: '{}' });
+  assert.equal(res.status, 401);
+});
+
+await check('duplicate key is refused', async () => {
+  const res = await call('/api/admin/flags', { method: 'POST', headers: auth, body: JSON.stringify({ key: 'checkout-v2', state: 'on' }) });
+  assert.equal(res.status, 409);
+});
+
+await check('invalid key is refused', async () => {
+  const res = await call('/api/admin/flags', { method: 'POST', headers: auth, body: JSON.stringify({ key: 'has space', state: 'on' }) });
+  assert.equal(res.status, 400);
+});
+
+await check('evaluate matches the shared engine for 200 users', async () => {
+  for (let i = 0; i < 200; i++) {
+    const user = 'u_' + i;
+    const res = await call('/api/evaluate?key=checkout-v2&user=' + user);
+    const body = await res.json();
+    const expected = evaluate({ key: 'checkout-v2', state: 'percent', percent: 40 }, user);
+    assert.equal(body.enabled, expected, 'mismatch for ' + user);
+  }
+});
+
+await check('flags endpoint returns a map with an ETag', async () => {
+  const res = await call('/api/flags?user=u_1');
+  const body = await res.json();
+  assert.equal(typeof body.flags['checkout-v2'], 'boolean');
+  assert.ok(res.headers.get('etag'));
+  assert.match(res.headers.get('cache-control') || '', /max-age=15/);
+});
+
+await check('same tag answers 304', async () => {
+  const first = await call('/api/flags?user=u_1');
+  const tag = first.headers.get('etag');
+  const second = await call('/api/flags?user=u_1', { headers: { 'If-None-Match': tag } });
+  assert.equal(second.status, 304);
+});
+
+await check('patch switches a flag on and the next read sees it', async () => {
+  const res = await call('/api/admin/flags/checkout-v2', { method: 'PATCH', headers: auth, body: JSON.stringify({ state: 'on' }) });
+  assert.equal(res.status, 200);
+  const one = await (await call('/api/evaluate?key=checkout-v2&user=u_9')).json();
+  assert.equal(one.enabled, true);
+  assert.equal(one.reason, 'on-for-everyone');
+});
+
+await check('unknown flag is a 404', async () => {
+  const res = await call('/api/evaluate?key=nope&user=u_1');
+  assert.equal(res.status, 404);
+});
+
+await check('a list flag can be created', async () => {
+  const res = await call('/api/admin/flags', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'beta-list', state: 'list', users: ['u_alpha', 'u_beta'] })
+  });
+  assert.equal(res.status, 201);
+});
+
+await check('config updatedAt moves with a change', async () => {
+  const before = await (await call('/api/config')).json();
+  await call('/api/admin/flags/beta-list', { method: 'PATCH', headers: auth, body: JSON.stringify({ state: 'off' }) });
+  const after = await (await call('/api/config')).json();
+  assert.notEqual(before.updatedAt, after.updatedAt);
+  assert.ok(after.version > before.version);
+});
+
+await check('public config carries definitions but no user identifiers', async () => {
+  const body = await (await call('/api/config')).json();
+  assert.equal(body.flags[0].key, 'checkout-v2');
+  const raw = JSON.stringify(body);
+  assert.ok(raw.indexOf('u_alpha') === -1, 'config leaked a user id');
+  assert.ok(raw.indexOf('u_beta') === -1, 'config leaked a user id');
+  const beta = body.flags.find((f) => f.key === 'beta-list');
+  assert.deepEqual(Object.keys(beta).sort(), ['key', 'state']);
+});
+
+await check('sdk and dashboard are served from the worker', async () => {
+  const sdk = await call('/sdk.js');
+  assert.match(await sdk.text(), /window\.Raya/);
+  const page = await call('/');
+  assert.match(await page.text(), /رايا/);
+  const css = await call('/style.css');
+  assert.equal(css.headers.get('content-type'), 'text/css; charset=utf-8');
+});
+
+await check('delete removes the flag', async () => {
+  const res = await call('/api/admin/flags/checkout-v2', { method: 'DELETE', headers: auth });
+  assert.equal(res.status, 200);
+  const body = await (await call('/api/flags?user=u_1')).json();
+  assert.equal(body.flags['checkout-v2'], undefined);
+  assert.equal(typeof body.flags['beta-list'], 'boolean');
+});
+
+await check('hash matches the Node engine', async () => {
+  assert.equal(hash32('a'), 3826002220);
+  assert.deepEqual(evaluateAll([{ key: 'a', state: 'on' }], 'u_1'), { a: true });
+});
+
+console.log('\n' + pass + ' passed, ' + fails.length + ' failed');
+if (fails.length) process.exit(1);
