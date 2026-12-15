@@ -69,13 +69,24 @@ function flagsOf(env) {
 
 // Append-only. Capped so the file cannot grow without bound; the oldest entries
 // fall off the front.
-function logWrite(action, env, key, before, after) {
+// Who wrote. Today there is one credential, so the honest answer is the
+// credential plus where it came from; the client may name itself with
+// X-Rayaflow-Actor, which is a claim, not proof. Per-user identity arrives with
+// accounts in the D1 migration.
+function actorOf(req) {
+  const claimed = String(req.headers['x-rayaflow-actor'] || '').trim().slice(0, 64);
+  return claimed || 'admin-token';
+}
+
+function logWrite(action, env, key, before, after, actor, ip) {
   if (!Array.isArray(db.changelog)) db.changelog = [];
   db.changelog.push({
     at: new Date().toISOString(),
     env: env,
     action: action,
     key: key,
+    actor: actor || 'admin-token',
+    ip: ip || '',
     before: before === undefined ? null : before,
     after: after === undefined ? null : after
   });
@@ -566,6 +577,8 @@ async function handle(req, res) {
 
     const env = envFrom(url);
     if (!env) { unknownEnv(res); return; }
+    const actor = actorOf(req);
+    const sourceIp = clientIp(req);
 
     // append-only write history, newest first
     if (url.pathname === '/api/admin/changelog' && req.method === 'GET') {
@@ -615,7 +628,7 @@ async function handle(req, res) {
         copy.rev = at === -1 ? 1 : (Number(target[at].rev) || 1) + 1;
         const before = at === -1 ? null : publicFlag(target[at]);
         if (at === -1) target.push(copy); else target[at] = copy;
-        logWrite('promote', to, copy.key, before, publicFlag(copy));
+        logWrite('promote', to, copy.key, before, publicFlag(copy), actor, sourceIp);
         promoted.push(copy.key);
       }
       db.environments[to] = target;
@@ -652,7 +665,7 @@ async function handle(req, res) {
         return;
       }
       flagsOf(env).push(flag);
-      logWrite('create', env, flag.key, null, publicFlag(flag));
+      logWrite('create', env, flag.key, null, publicFlag(flag), actor, sourceIp);
       save();
       send(res, 201, { flag: publicFlag(flag), version: db.version });
       return;
@@ -701,7 +714,7 @@ async function handle(req, res) {
       next.updatedAt = new Date().toISOString();
       const before = publicFlag(existing);
       db.environments[env] = flagsOf(env).map(function (f) { return f.key === key ? next : f; });
-      logWrite('update', env, key, before, publicFlag(next));
+      logWrite('update', env, key, before, publicFlag(next), actor, sourceIp);
       save();
       send(res, 200, { flag: publicFlag(next), version: db.version });
       return;
@@ -729,7 +742,7 @@ async function handle(req, res) {
       }
       const before = publicFlag(findFlag(env, key));
       db.environments[env] = flagsOf(env).filter(function (f) { return f.key !== key; });
-      logWrite('delete', env, key, before, null);
+      logWrite('delete', env, key, before, null, actor, sourceIp);
       save();
       send(res, 200, { deleted: key, version: db.version });
       return;

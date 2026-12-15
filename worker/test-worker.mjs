@@ -355,5 +355,18 @@ await check('the admin view and the change log carry targeting', async () => {
   assert.ok(entry.after.targeting);
 });
 
+
+await check('every change-log entry carries an actor', async () => {
+  await call('/api/admin/flags', {
+    method: 'POST', headers: Object.assign({ 'X-Rayaflow-Actor': 'dashboard' }, auth),
+    body: JSON.stringify({ key: 'actor-test', state: 'on' })
+  });
+  const log = await (await call('/api/admin/changelog', { headers: auth })).json();
+  const entry = log.entries.filter((e) => e.key === 'actor-test')[0];
+  assert.ok(entry);
+  assert.equal(entry.actor, 'dashboard');
+  assert.ok('ip' in entry);
+});
+
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed');
 if (fails.length) process.exit(1);

@@ -22,7 +22,9 @@
     options = options || {};
     options.headers = Object.assign({
       'Content-Type': 'application/json',
-      Authorization: 'Bearer ' + token
+      Authorization: 'Bearer ' + token,
+      // so the change log can tell a dashboard write from an API write
+      'X-Rayaflow-Actor': 'dashboard'
     }, options.headers || {});
     return fetch(path, options).then(function (res) {
       return res.json().then(function (body) {

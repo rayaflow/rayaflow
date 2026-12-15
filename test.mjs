@@ -486,6 +486,34 @@ if (!up) {
 
   await fetch(base + '/api/admin/flags/targeted?rev=' + targeted.rev, { method: 'DELETE', headers: auth });
 
+  // ---- actor on every change-log entry --------------------------------
+  await fetch(base + '/api/admin/flags', {
+    method: 'POST', headers: Object.assign({ 'X-Rayaflow-Actor': 'dashboard' }, auth),
+    body: JSON.stringify({ key: 'actor-test', state: 'on' })
+  });
+  const logActor = await get('/api/admin/changelog', auth);
+  const entryActor = logActor.body.entries.filter((e) => e.key === 'actor-test')[0];
+  check('a write that names itself is logged with that actor', () => {
+    assert.ok(entryActor, 'the create must be logged');
+    assert.equal(entryActor.actor, 'dashboard');
+    assert.equal(typeof entryActor.ip, 'string');
+  });
+
+  const plain = await fetch(base + '/api/admin/flags/actor-test', {
+    method: 'PATCH', headers: auth,
+    body: JSON.stringify({ state: 'off', rev: entryActor.after.rev })
+  });
+  check('a write without a name is logged as the credential', async () => {
+    assert.equal(plain.status, 200);
+  });
+  const logPlain = await get('/api/admin/changelog', auth);
+  const plainEntry = logPlain.body.entries.filter((e) => e.key === 'actor-test' && e.action === 'update')[0];
+  check('the fallback actor is admin-token', () => {
+    assert.equal(plainEntry.actor, 'admin-token');
+  });
+
+  await fetch(base + '/api/admin/flags/actor-test?rev=' + plainEntry.after.rev, { method: 'DELETE', headers: auth });
+
   const del = await fetch(base + '/api/admin/flags/checkout-v2?rev=' + (await revOf('checkout-v2')), { method: 'DELETE', headers: auth });
   check('delete removes the flag', () => assert.equal(del.status, 200));
 

@@ -236,13 +236,22 @@ function flagsOf(config, name) {
   return Array.isArray(list) ? list : [];
 }
 
-function logWrite(config, action, name, key, before, after) {
+// Who wrote: the credential plus the caller's address, and whatever the client
+// named itself with X-Rayaflow-Actor (a claim, not proof).
+function actorOf(request) {
+  const claimed = String(request.headers.get('X-Rayaflow-Actor') || '').trim().slice(0, 64);
+  return claimed || 'admin-token';
+}
+
+function logWrite(config, action, name, key, before, after, actor, ip) {
   if (!Array.isArray(config.changelog)) config.changelog = [];
   config.changelog.push({
     at: new Date().toISOString(),
     env: name,
     action: action,
     key: key,
+    actor: actor || 'admin-token',
+    ip: ip || '',
     before: before === undefined ? null : before,
     after: after === undefined ? null : after
   });
@@ -533,6 +542,8 @@ async function handle(request, env) {
     const config = await readConfig(env);
     const stage = envFrom(url);
     if (!stage) return unknownEnvResponse();
+    const actor = actorOf(request);
+    const sourceIp = request.headers.get('CF-Connecting-IP') || '';
     const parts = path.split('/').filter(Boolean);
     const key = parts.length === 4 ? decodeURIComponent(parts[3]) : '';
 
@@ -565,7 +576,7 @@ async function handle(request, env) {
         copy.rev = at === -1 ? 1 : (Number(target[at].rev) || 1) + 1;
         const before = at === -1 ? null : publicFlag(target[at]);
         if (at === -1) target.push(copy); else target[at] = copy;
-        logWrite(config, 'promote', to, copy.key, before, publicFlag(copy));
+        logWrite(config, 'promote', to, copy.key, before, publicFlag(copy), actor, sourceIp);
         promoted.push(copy.key);
       }
       const environments = Object.assign({}, config.environments);
@@ -589,7 +600,7 @@ async function handle(request, env) {
       if (flagsOf(config, stage).some((one) => one.key === flag.key)) return json({ error: 'a flag with that key already exists' }, 409, CORS);
       const environments = Object.assign({}, config.environments);
       environments[stage] = flagsOf(config, stage).concat([flag]);
-      logWrite(config, 'create', stage, flag.key, null, publicFlag(flag));
+      logWrite(config, 'create', stage, flag.key, null, publicFlag(flag), actor, sourceIp);
       const next = await writeConfig(env, { environments, changelog: config.changelog, version: config.version, updatedAt: config.updatedAt });
       return json({ flag: publicFlag(flag), version: next.version }, 201, CORS);
     }
@@ -617,7 +628,7 @@ async function handle(request, env) {
       next.updatedAt = new Date().toISOString();
       const environments = Object.assign({}, config.environments);
       environments[stage] = flagsOf(config, stage).map((one) => (one.key === key ? next : one));
-      logWrite(config, 'update', stage, key, publicFlag(existing), publicFlag(next));
+      logWrite(config, 'update', stage, key, publicFlag(existing), publicFlag(next), actor, sourceIp);
       const saved = await writeConfig(env, { environments, changelog: config.changelog, version: config.version, updatedAt: config.updatedAt });
       return json({ flag: publicFlag(next), version: saved.version }, 200, CORS);
     }
@@ -632,7 +643,7 @@ async function handle(request, env) {
       if (wantDelete !== (Number(doomed.rev) || 1)) return conflictResponse(doomed);
       const environments = Object.assign({}, config.environments);
       environments[stage] = flagsOf(config, stage).filter((one) => one.key !== key);
-      logWrite(config, 'delete', stage, key, publicFlag(doomed), null);
+      logWrite(config, 'delete', stage, key, publicFlag(doomed), null, actor, sourceIp);
       const saved = await writeConfig(env, { environments, changelog: config.changelog, version: config.version, updatedAt: config.updatedAt });
       return json({ deleted: key, version: saved.version }, 200, CORS);
     }
