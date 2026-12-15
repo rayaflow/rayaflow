@@ -100,8 +100,8 @@ curl "http://localhost:8787/api/flags?user=u_1"
 ### الاختبارات
 
 ```bash
-node test.mjs                # 27 فحص للسيرفر
-node worker/test-worker.mjs  # 13 فحص للـWorker
+node test.mjs                # 31 فحص للسيرفر
+node worker/test-worker.mjs  # 15 فحص للـWorker
 ```
 
 التقييم، توزيع النسبة، تطابق الـSDK مع السيرفر، والـAPI كامل.

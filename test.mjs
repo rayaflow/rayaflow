@@ -1,5 +1,7 @@
 // node test.mjs — checks the engine, the SDK's snapshot mode and the live server.
-import { hash32, bucket, evaluate, evaluateAll } from './engine.mjs';
+import { hash32, bucket, evaluate, evaluateAll, reason } from './engine.mjs';
+import { createRequire } from 'node:module';
+const requireCjs = createRequire(import.meta.url);
 import { spawn } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import assert from 'node:assert';
@@ -17,6 +19,19 @@ check('hash is stable across runs', () => {
   assert.equal(hash32('a'), 3826002220);
   assert.equal(hash32(''), 2166136261);
   assert.equal(hash32('hello'), hash32('hello'));
+});
+
+check('engine.js and engine.mjs agree on 500 users', () => {
+  const cjs = requireCjs('./engine.js');
+  const flag = { key: 'checkout-v2', state: 'percent', percent: 20 };
+  const listFlag = { key: 'beta-list', state: 'list', users: ['u_3', 'sara'] };
+  for (let i = 0; i < 500; i++) {
+    const user = 'u_' + i;
+    assert.equal(cjs.bucket(flag.key, user), bucket(flag.key, user), 'bucket differs for ' + user);
+    assert.equal(cjs.evaluate(flag, user), evaluate(flag, user), 'evaluate differs for ' + user);
+    assert.equal(cjs.reason(flag, user), reason(flag, user), 'reason differs for ' + user);
+    assert.equal(cjs.evaluate(listFlag, user), evaluate(listFlag, user), 'list evaluate differs for ' + user);
+  }
 });
 
 check('bucket stays inside 0..99', () => {

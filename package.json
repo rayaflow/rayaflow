@@ -1,7 +1,7 @@
 {
   "name": "rayaflow",
   "version": "1.0.0",
-  "description": "Rayaflow. Feature flags you run yourself: one file, no dependencies, no account.",
+  "description": "Rayaflow. Feature flags you run yourself: one server, a few files, no dependencies, no account.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
