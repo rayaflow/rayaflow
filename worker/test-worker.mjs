@@ -24,6 +24,13 @@ const base = 'https://flags.test';
 const call = (path, init) => worker.fetch(new Request(base + path, init), env);
 const auth = { Authorization: 'Bearer adm_test', 'Content-Type': 'application/json' };
 
+const revOf = async (key, env) => {
+  const res = await call('/api/admin/flags' + (env ? '?env=' + env : ''), { headers: auth });
+  const body = await res.json();
+  const found = body.flags.filter((f) => f.key === key)[0];
+  return found ? found.rev : null;
+};
+
 const created = await call('/api/admin/flags', {
   method: 'POST', headers: auth,
   body: JSON.stringify({ key: 'checkout-v2', name: 'الدفع الجديد', state: 'percent', percent: 40 })
@@ -75,7 +82,7 @@ await check('same tag answers 304', async () => {
 });
 
 await check('patch switches a flag on and the next read sees it', async () => {
-  const res = await call('/api/admin/flags/checkout-v2', { method: 'PATCH', headers: auth, body: JSON.stringify({ state: 'on' }) });
+  const res = await call('/api/admin/flags/checkout-v2', { method: 'PATCH', headers: auth, body: JSON.stringify({ state: 'on', rev: await revOf('checkout-v2') }) });
   assert.equal(res.status, 200);
   const one = await (await call('/api/evaluate?key=checkout-v2&user=u_9')).json();
   assert.equal(one.enabled, true);
@@ -97,7 +104,7 @@ await check('a list flag can be created', async () => {
 
 await check('config updatedAt moves with a change', async () => {
   const before = await (await call('/api/config')).json();
-  await call('/api/admin/flags/beta-list', { method: 'PATCH', headers: auth, body: JSON.stringify({ state: 'off' }) });
+  await call('/api/admin/flags/beta-list', { method: 'PATCH', headers: auth, body: JSON.stringify({ state: 'off', rev: await revOf('beta-list') }) });
   const after = await (await call('/api/config')).json();
   assert.notEqual(before.updatedAt, after.updatedAt);
   assert.ok(after.version > before.version);
@@ -123,7 +130,7 @@ await check('sdk and dashboard are served from the worker', async () => {
 });
 
 await check('delete removes the flag', async () => {
-  const res = await call('/api/admin/flags/checkout-v2', { method: 'DELETE', headers: auth });
+  const res = await call('/api/admin/flags/checkout-v2?rev=' + (await revOf('checkout-v2')), { method: 'DELETE', headers: auth });
   assert.equal(res.status, 200);
   const body = await (await call('/api/flags?user=u_1')).json();
   assert.equal(body.flags['checkout-v2'], undefined);
@@ -236,6 +243,42 @@ await check('the change log is refused without the token', async () => {
 await check('an unknown env falls back to production', async () => {
   const res = await (await call('/api/flags?user=u_1&env=qa')).json();
   assert.equal(res.env, 'production');
+});
+
+
+await check('optimistic concurrency: no rev is 428, a stale rev is 409, one race winner', async () => {
+  await call('/api/admin/flags', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'oc-flag', name: 'race', state: 'off' })
+  });
+  const rev1 = await revOf('oc-flag');
+  const patchWith = (body) => call('/api/admin/flags/oc-flag', {
+    method: 'PATCH', headers: auth, body: JSON.stringify(body)
+  }).then(async (r) => ({ status: r.status, body: await r.json() }));
+
+  const noRev = await patchWith({ state: 'on' });
+  assert.equal(noRev.status, 428);
+  assert.equal(noRev.body.current.rev, rev1);
+
+  const stale = await patchWith({ state: 'on', rev: rev1 + 5 });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error, 'conflict');
+  assert.match(stale.body.message, /reload/);
+
+  const race = await Promise.all([
+    patchWith({ state: 'on', rev: rev1 }),
+    patchWith({ percent: 50, state: 'percent', rev: rev1 })
+  ]);
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
+
+  const list = await (await call('/api/admin/flags', { headers: auth })).json();
+  const survivor = list.flags.filter((f) => f.key === 'oc-flag')[0];
+  assert.equal(survivor.rev, rev1 + 1);
+
+  const delStale = await call('/api/admin/flags/oc-flag?rev=' + rev1, { method: 'DELETE', headers: auth });
+  assert.equal(delStale.status, 409);
+  const delOk = await call('/api/admin/flags/oc-flag?rev=' + (await revOf('oc-flag')), { method: 'DELETE', headers: auth });
+  assert.equal(delOk.status, 200);
 });
 
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed');

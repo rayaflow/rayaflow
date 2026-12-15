@@ -26,7 +26,12 @@
     }, options.headers || {});
     return fetch(path, options).then(function (res) {
       return res.json().then(function (body) {
-        if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+        if (!res.ok) {
+          var err = new Error(body.message || body.error || ('HTTP ' + res.status));
+          err.status = res.status;
+          err.body = body;
+          throw err;
+        }
         return body;
       });
     });
@@ -121,10 +126,10 @@
       del.textContent = 'احذف';
       del.style.marginInlineStart = 'auto';
       del.addEventListener('click', function () {
-        if (!confirm('تحذف ' + flag.key + '؟')) return;
-        api(withEnv('/api/admin/flags/' + encodeURIComponent(flag.key)), { method: 'DELETE' })
+        if (!confirm('تحذف ' + flag.key + '؟ مفيش رجوع.')) return;
+        api(withEnv('/api/admin/flags/' + encodeURIComponent(flag.key)) + '&rev=' + encodeURIComponent(flag.rev), { method: 'DELETE' })
           .then(load)
-          .catch(function (err) { status('فشل الحذف: ' + err.message, 'bad'); });
+          .catch(function (err) { onWriteError(err, 'فشل الحذف'); });
       });
       head.appendChild(del);
 
@@ -156,12 +161,34 @@
     });
   }
 
+  function onWriteError(err, what) {
+    if (err.status === 409) {
+      status('حد تاني عدّل الراية دي قبلك، فمش هكتب فوق شغله. حدّثت القائمة، راجعها وجرّب تاني.', 'bad');
+      load();
+      return;
+    }
+    if (err.status === 428) {
+      status('محتاج تحديث الصفحة قبل الحفظ (النسخة مش معروفة). حدّثت القائمة، جرّب تاني.', 'bad');
+      load();
+      return;
+    }
+    status(what + ': ' + err.message, 'bad');
+  }
+
+  function revOf(key) {
+    for (var i = 0; i < flags.length; i++) if (flags[i].key === key) return flags[i].rev;
+    return null;
+  }
+
   function patch(key, changes) {
+    var payload = Object.assign({}, changes);
+    var rev = revOf(key);
+    if (rev !== null) payload.rev = rev;
     api(withEnv('/api/admin/flags/' + encodeURIComponent(key)), {
       method: 'PATCH',
-      body: JSON.stringify(changes)
+      body: JSON.stringify(payload)
     }).then(load).catch(function (err) {
-      status('الحفظ فشل: ' + err.message, 'bad');
+      onWriteError(err, 'الحفظ فشل');
     });
   }
 

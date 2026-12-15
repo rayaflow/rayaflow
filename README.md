@@ -211,27 +211,37 @@ promote is appended to the change log (last 200 entries), which the dashboard
 shows under the flag list.
 
 
-## Known limitation: concurrent admin writes
+## Concurrent admin writes
 
-Admin writes are read-modify-write: the server reads the whole configuration,
-changes one flag, and writes the whole configuration back. There is no
-compare-and-swap in Workers KV, so if two people save at the same moment on the
-Worker, the later write wins and the earlier change is lost. The Node mode has
-the same shape, but one process serialises its own writes, so the window is much
-smaller.
+Every flag carries a `rev`. A write must send the revision it read, and a write
+against an old revision is refused with `409 conflict` instead of overwriting
+someone else's change:
 
-What to do if you self-host:
+```bash
+# read it
+curl https://your-host/api/admin/flags -H "Authorization: Bearer $ADMIN_TOKEN"
+# write it back, with the rev you just read
+curl -X PATCH https://your-host/api/admin/flags/new-checkout \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"state":"on","rev":3}'
+# 409 {"error":"conflict","message":"...reload and try again","current":{...,"rev":4}}
+```
 
-- Edit flags from one tab. Two admins editing at the same time can lose a change.
-- Prefer the Node mode when several people manage flags, and run exactly one
-  process against the data file. Two processes on the same JSON file will
-  overwrite each other.
-- Treat the configuration as the source of truth and keep a copy of it in git if
+`If-Match` works too (`If-Match: "3"`), and `DELETE` takes `?rev=3`.
+
+What that guarantees, honestly:
+
+- **Node mode:** one process serialises its writes, so a lost update is
+  impossible. This is the mode to use when several people manage flags.
+- **Worker mode:** admin writes inside one isolate are serialised, so two
+  requests landing in the same isolate cannot lose each other's change. Two
+  isolates in different locations can still race, because Workers KV has no
+  compare-and-swap: both read rev 3, both pass the check, the later write wins.
+  The window is small but it is real. If you need a hard guarantee on Cloudflare,
+  put a Durable Object or a database with conditional writes behind the admin
+  endpoints; the evaluation path does not need to change.
+- Either way, edit from one tab, and keep a copy of the configuration in git if
   the flags matter. `GET /api/config` returns it in one request.
-- If you need real concurrency, put a Durable Object or a database with
-  conditional writes behind the admin endpoints; the flag evaluation path does
-  not need to change.
-
 
 ## License
 

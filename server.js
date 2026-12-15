@@ -115,6 +115,35 @@ function contextProblem(ctx) {
   return null;
 }
 
+// The revision a caller says it read. Body field, query parameter, or an
+// If-Match header ("3", "\"3\"", "W/\"3\""). null means the caller did not say.
+function expectedRev(req, body, url) {
+  if (body && body.rev !== undefined && body.rev !== null && body.rev !== '') {
+    const fromBody = Number(body.rev);
+    if (Number.isFinite(fromBody)) return fromBody;
+  }
+  const fromQuery = url && url.searchParams.get('rev');
+  if (fromQuery !== null && fromQuery !== '') {
+    const parsed = Number(fromQuery);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const header = req.headers['if-match'];
+  if (typeof header === 'string' && header) {
+    const digits = header.replace(/^W\//, '').replace(/"/g, '').trim();
+    const parsed = Number(digits);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function conflict(res, current) {
+  send(res, 409, {
+    error: 'conflict',
+    message: 'this flag changed since you read it (rev ' + (current && current.rev) + ' now); reload and try again',
+    current: current ? publicFlag(current) : null
+  });
+}
+
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -288,6 +317,7 @@ function clean(input, existing) {
     if (targeting) flag.targeting = targeting;
     else delete flag.targeting;
   }
+  if (!Number.isFinite(Number(flag.rev)) || Number(flag.rev) < 1) flag.rev = 1;
   if (!flag.name) flag.name = flag.key;
   if (!flag.state) flag.state = 'off';
   if (flag.state === 'percent' && flag.percent === undefined) flag.percent = 0;
@@ -327,6 +357,7 @@ function configFlag(flag) {
 function publicFlag(flag) {
   return {
     key: flag.key,
+    rev: Number(flag.rev) || 1,
     name: flag.name,
     description: flag.description || '',
     state: flag.state,
@@ -544,6 +575,7 @@ async function handle(req, res) {
         const copy = clean(JSON.parse(JSON.stringify(flag)), { createdAt: flag.createdAt });
         copy.updatedAt = new Date().toISOString();
         const at = target.findIndex(function (f) { return f.key === copy.key; });
+        copy.rev = at === -1 ? 1 : (Number(target[at].rev) || 1) + 1;
         const before = at === -1 ? null : publicFlag(target[at]);
         if (at === -1) target.push(copy); else target[at] = copy;
         logWrite('promote', to, copy.key, before, publicFlag(copy));
@@ -607,12 +639,26 @@ async function handle(req, res) {
         send(res, 400, { error: 'body must be a JSON object' });
         return;
       }
+      const want = expectedRev(req, body, url);
+      if (want === null) {
+        send(res, 428, {
+          error: 'rev required',
+          message: 'send the rev you read with the write (body.rev, ?rev= or If-Match) so a stale write cannot overwrite a newer one',
+          current: publicFlag(existing)
+        });
+        return;
+      }
+      if (want !== (Number(existing.rev) || 1)) {
+        conflict(res, existing);
+        return;
+      }
       const next = clean(Object.assign({}, body, { key: existing.key }), existing);
       const problem = validate(next);
       if (problem) {
         send(res, 400, { error: problem });
         return;
       }
+      next.rev = (Number(existing.rev) || 1) + 1;
       next.updatedAt = new Date().toISOString();
       const before = publicFlag(existing);
       db.environments[env] = flagsOf(env).map(function (f) { return f.key === key ? next : f; });
@@ -624,8 +670,22 @@ async function handle(req, res) {
 
     if (parts.length === 4 && parts[3] && req.method === 'DELETE') {
       const key = decodeURIComponent(parts[3]);
-      if (!findFlag(env, key)) {
+      const doomed = findFlag(env, key);
+      if (!doomed) {
         send(res, 404, { error: 'unknown flag', key: key });
+        return;
+      }
+      const wantDelete = expectedRev(req, null, url);
+      if (wantDelete === null) {
+        send(res, 428, {
+          error: 'rev required',
+          message: 'send the rev you read with the delete (?rev= or If-Match)',
+          current: publicFlag(doomed)
+        });
+        return;
+      }
+      if (wantDelete !== (Number(doomed.rev) || 1)) {
+        conflict(res, doomed);
         return;
       }
       const before = publicFlag(findFlag(env, key));

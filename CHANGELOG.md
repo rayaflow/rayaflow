@@ -1,5 +1,33 @@
 # Changelog
 
+## v1.2.0 — 16 December 2026
+
+Optimistic concurrency on the admin API: two people editing the same flag at the
+same moment can no longer lose an update silently.
+
+- **Every flag carries `rev`**, starting at 1 and incremented on every write that
+  touches it (update, promote onto it, and its own creation). `rev` is returned by
+  the admin flag list, so a client always has the value it read.
+- **A write must carry the revision it read**: `body.rev` on `PATCH`, `?rev=` on
+  `DELETE`, or an `If-Match` header on either. No revision is `428 rev required`
+  with the current flag in the body.
+- **A stale revision is `409 conflict`** with a message the dashboard shows and
+  the current flag, so the client can reload instead of overwriting.
+- **The dashboard** sends the revision with every save and delete. On 409 it says
+  someone else changed the flag, reloads the list and does not retry, so the
+  newer value survives.
+- **The Worker** now serialises admin writes inside an isolate with a promise
+  chain, so the read-check-write of one request cannot interleave with another.
+  Workers KV still has no compare-and-swap across isolates: the revision check
+  closes the lost update between two requests that hit the same isolate, and the
+  README says plainly that a cross-isolate race is still possible.
+- **The Node server** is single-process and serialises its own writes, so the
+  revision check makes lost updates impossible there.
+
+Tests: 61 in `test.mjs`, 28 in `worker/test-worker.mjs`, 7 in the Node package,
+6 in the Python package. The lost-update test fires two writes from the same
+revision concurrently and asserts that exactly one wins in both runtimes.
+
 ## v1.1.0 — 16 December 2026
 
 Environments and a change log.

@@ -143,6 +143,46 @@ function contextProblem(ctx) {
   return null;
 }
 
+// The revision a caller says it read: body.rev, ?rev= or If-Match.
+function expectedRev(request, body, url) {
+  if (body && body.rev !== undefined && body.rev !== null && body.rev !== '') {
+    const fromBody = Number(body.rev);
+    if (Number.isFinite(fromBody)) return fromBody;
+  }
+  const fromQuery = url.searchParams.get('rev');
+  if (fromQuery !== null && fromQuery !== '') {
+    const parsed = Number(fromQuery);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const header = request.headers.get('If-Match');
+  if (header) {
+    const parsed = Number(header.replace(/^W\//, '').replace(/"/g, '').trim());
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+let writeChain = Promise.resolve();
+
+// Serialises admin writes inside this isolate so the read-check-write in one
+// request cannot interleave with another. Across isolates KV still has no
+// compare-and-swap; that gap is what the README documents.
+function acquireWriteLock() {
+  let release;
+  const held = new Promise(function (resolve) { release = resolve; });
+  const previous = writeChain;
+  writeChain = previous.then(function () { return held; });
+  return previous.then(function () { return release; });
+}
+
+function conflictResponse(current) {
+  return json({
+    error: 'conflict',
+    message: 'this flag changed since you read it (rev ' + (current && current.rev) + ' now); reload and try again',
+    current: current ? publicFlag(current) : null
+  }, 409, CORS);
+}
+
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -242,6 +282,7 @@ function configFlag(flag) {
 function publicFlag(flag) {
   return {
     key: flag.key,
+    rev: Number(flag.rev) || 1,
     name: flag.name,
     description: flag.description || '',
     state: flag.state,
@@ -286,6 +327,7 @@ function clean(input, existing) {
     if (targeting) flag.targeting = targeting;
     else delete flag.targeting;
   }
+  if (!Number.isFinite(Number(flag.rev)) || Number(flag.rev) < 1) flag.rev = 1;
   if (!flag.name) flag.name = flag.key;
   if (!flag.state) flag.state = 'off';
   if (flag.state === 'percent' && flag.percent === undefined) flag.percent = 0;
@@ -438,6 +480,11 @@ async function handle(request, env) {
   if (path.startsWith('/api/admin')) {
     if (!(await authorized(request, env))) return json({ error: 'admin token required' }, 401, CORS);
 
+    // Writes take the lock before reading, so the revision they check is the one
+    // they will write against.
+    let release = null;
+    if (request.method !== 'GET') release = await acquireWriteLock();
+    try {
     const config = await readConfig(env);
     const stage = envFrom(url);
     const parts = path.split('/').filter(Boolean);
@@ -472,6 +519,7 @@ async function handle(request, env) {
         const copy = clean(JSON.parse(JSON.stringify(flag)), { createdAt: flag.createdAt });
         copy.updatedAt = new Date().toISOString();
         const at = target.findIndex((one) => one.key === copy.key);
+        copy.rev = at === -1 ? 1 : (Number(target[at].rev) || 1) + 1;
         const before = at === -1 ? null : publicFlag(target[at]);
         if (at === -1) target.push(copy); else target[at] = copy;
         logWrite(config, 'promote', to, copy.key, before, publicFlag(copy));
@@ -516,9 +564,19 @@ async function handle(request, env) {
         return json({ error: 'invalid JSON' }, 400, CORS);
       }
       if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, CORS);
+      const want = expectedRev(request, body, url);
+      if (want === null) {
+        return json({
+          error: 'rev required',
+          message: 'send the rev you read with the write (body.rev, ?rev= or If-Match) so a stale write cannot overwrite a newer one',
+          current: publicFlag(existing)
+        }, 428, CORS);
+      }
+      if (want !== (Number(existing.rev) || 1)) return conflictResponse(existing);
       const next = clean(Object.assign({}, body, { key: existing.key }), existing);
       const problem = validate(next);
       if (problem) return json({ error: problem }, 400, CORS);
+      next.rev = (Number(existing.rev) || 1) + 1;
       next.updatedAt = new Date().toISOString();
       const environments = Object.assign({}, config.environments);
       environments[stage] = flagsOf(config, stage).map((one) => (one.key === key ? next : one));
@@ -530,6 +588,11 @@ async function handle(request, env) {
     if (key && request.method === 'DELETE') {
       const doomed = flagsOf(config, stage).find((one) => one.key === key);
       if (!doomed) return json({ error: 'unknown flag', key }, 404, CORS);
+      const wantDelete = expectedRev(request, null, url);
+      if (wantDelete === null) {
+        return json({ error: 'rev required', message: 'send the rev you read with the delete (?rev= or If-Match)', current: publicFlag(doomed) }, 428, CORS);
+      }
+      if (wantDelete !== (Number(doomed.rev) || 1)) return conflictResponse(doomed);
       const environments = Object.assign({}, config.environments);
       environments[stage] = flagsOf(config, stage).filter((one) => one.key !== key);
       logWrite(config, 'delete', stage, key, publicFlag(doomed), null);
@@ -538,6 +601,9 @@ async function handle(request, env) {
     }
 
     return json({ error: 'not found' }, 404, CORS);
+    } finally {
+      if (release) release();
+    }
   }
 
   return json({ error: 'not found' }, 404, CORS);

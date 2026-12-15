@@ -239,7 +239,7 @@
       <li>في بيئتين، production وstaging، وكل طلب بياخد <code>?env=</code>. الراية اللي بتعملها في staging مش بتوصل production غير لما تنشرها بنفسك من اللوحة أو من <code>POST /api/admin/promote</code>.</li>
       <li>كل كتابة (إنشاء، تعديل، حذف، نشر) بتتسجل في سجل تغييرات بآخر ٢٠٠ مدخل، وبيتقري من اللوحة أو من <code>GET /api/admin/changelog</code>.</li>
       <li>في SDKs لـJavaScript وNode وPython، وكلهم بيقبلوا <code>env</code>.</li>
-      <li>الكتابة على نسخة Cloudflare بتحصل بقراءة الإعداد ثم كتابته على KV. لو اتنين عدّلوا في نفس اللحظة، آخر كتابة هي اللي تكسب والتانية ممكن تضيع. عدّل من تاب واحد، أو استخدم نسخة Node لو محتاج كتابة متزامنة.</li>
+      <li>كل راية معاها <code>rev</code>. أي كتابة لازم تبعت الـrev اللي قريته، ولو حد تاني كتب قبلك السيرفر بيرد <code>409</code> ومش بيكتب فوق شغله. على نسخة Node ده مضمون لأن العملية واحدة. على Cloudflare الحماية شغالة جوه نفس الـisolate، لكن KV مفيهاش compare-and-swap فممكن طلبين من مكانين مختلفين يتسابقوا.</li>
       <li><code>GET /api/config</code> بيرجّع الإعداد كامل من غير مفتاح، وده مقصود. يعني متحطش فيه أسرار ولا بيانات حساسة، وقوايم الأسماء (named users) بتبقى مقروءة لأي حد بيقرأ الـAPI.</li>
     </ul>
   </section>
@@ -326,7 +326,7 @@ if rf.is_on('new-checkout'):
 </main>
 
 <footer class="wrap foot">
-  <span>Rayaflow <b>v1.1.0</b> · <a href="https://github.com/rayaflow/rayaflow/blob/main/CHANGELOG.md">سجل التغييرات</a> · <a href="https://github.com/rayaflow/rayaflow/releases/tag/v1.1.0">الإصدار ١.١.٠</a> · مبني في ديسمبر ٢٠٢٦ · <a href="https://files.instinct.com/ln2lx0l5acoy">الوثائق الكاملة</a> · <a href="https://github.com/rayaflow/rayaflow">الكود على GitHub</a> · <a href="/sitemap.xml">خريطة الموقع</a></span>
+  <span>Rayaflow <b>v1.2.0</b> · <a href="https://github.com/rayaflow/rayaflow/blob/main/CHANGELOG.md">سجل التغييرات</a> · <a href="https://github.com/rayaflow/rayaflow/releases/tag/v1.2.0">الإصدار ١.٢.٠</a> · مبني في ديسمبر ٢٠٢٦ · <a href="https://files.instinct.com/ln2lx0l5acoy">الوثائق الكاملة</a> · <a href="https://github.com/rayaflow/rayaflow">الكود على GitHub</a> · <a href="/sitemap.xml">خريطة الموقع</a></span>
 </footer>
 
 <script id="demo-flags" type="application/json">{"flags":[{"key":"new-checkout","state":"percent","percent":30},{"key":"dark-mode","state":"on"},{"key":"beta-dashboard","state":"list","users":["sara","omar"]}]}</script>
