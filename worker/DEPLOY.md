@@ -50,5 +50,5 @@ Rayaflow.isOn('new-checkout')
 node worker/test-worker.mjs
 ```
 
-Runs the Worker in Node with a stubbed KV: 13 checks, including 200 users
+Runs the Worker in Node with a stubbed KV: 15 checks, including 200 users
 evaluated against the same engine the Node server uses.
