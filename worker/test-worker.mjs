@@ -182,6 +182,21 @@ await check('percent outside 0-100 is refused, not clamped', async () => {
   assert.equal(ok.status, 201);
 });
 
+await check('an oversized admin body is refused by the Worker', async () => {
+  const big = await call('/api/admin/flags', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'big', name: 'y'.repeat(200000) })
+  });
+  assert.equal(big.status, 400);
+  const body = await big.json();
+  assert.equal(body.error, 'body too large');
+  const fine = await call('/api/admin/flags', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'small-ok', state: 'on' })
+  });
+  assert.equal(fine.status, 201);
+});
+
 await check('malformed admin body is a 400, not a 500', async () => {
   const res = await call('/api/admin/flags', { method: 'POST', headers: auth, body: 'null' });
   assert.equal(res.status, 400);

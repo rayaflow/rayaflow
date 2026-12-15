@@ -183,6 +183,24 @@ function conflictResponse(current) {
   }, 409, CORS);
 }
 
+// Same ceiling as the Node server. request.json() buffers whatever arrives, so
+// check the declared size first and the actual text after, and refuse rather
+// than parse an oversized body.
+const MAX_BODY_BYTES = 100000;
+
+async function readBodyJson(request) {
+  const declared = Number(request.headers.get('content-length') || 0);
+  if (declared > MAX_BODY_BYTES) return { error: 'body too large' };
+  const text = await request.text();
+  if (text.length > MAX_BODY_BYTES) return { error: 'body too large' };
+  if (!text) return { body: {} };
+  try {
+    return { body: JSON.parse(text) };
+  } catch (err) {
+    return { error: 'invalid JSON' };
+  }
+}
+
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -525,12 +543,9 @@ async function handle(request, env) {
     }
 
     if (path === '/api/admin/promote' && request.method === 'POST') {
-      let body;
-      try {
-        body = await request.json();
-      } catch (err) {
-        return json({ error: 'invalid JSON' }, 400, CORS);
-      }
+      const parsed = await readBodyJson(request);
+      if (parsed.error) return json({ error: parsed.error }, 400, CORS);
+      const body = parsed.body;
       if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, CORS);
       const from = String(body.from || 'staging').toLowerCase();
       const to = String(body.to || 'production').toLowerCase();
@@ -564,12 +579,9 @@ async function handle(request, env) {
     }
 
     if (path === '/api/admin/flags' && request.method === 'POST') {
-      let body;
-      try {
-        body = await request.json();
-      } catch (err) {
-        return json({ error: 'invalid JSON' }, 400, CORS);
-      }
+      const parsed = await readBodyJson(request);
+      if (parsed.error) return json({ error: parsed.error }, 400, CORS);
+      const body = parsed.body;
       if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, CORS);
       const flag = clean(body, { createdAt: new Date().toISOString() });
       const problem = validate(flag);
@@ -585,12 +597,9 @@ async function handle(request, env) {
     if (key && request.method === 'PATCH') {
       const existing = flagsOf(config, stage).find((one) => one.key === key);
       if (!existing) return json({ error: 'unknown flag', key }, 404, CORS);
-      let body;
-      try {
-        body = await request.json();
-      } catch (err) {
-        return json({ error: 'invalid JSON' }, 400, CORS);
-      }
+      const parsed = await readBodyJson(request);
+      if (parsed.error) return json({ error: parsed.error }, 400, CORS);
+      const body = parsed.body;
       if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, CORS);
       const want = expectedRev(request, body, url);
       if (want === null) {
