@@ -279,6 +279,23 @@ if (!up) {
     assert.match(sdkText, /window.Rayaflow/);
   });
 
+  const nullBody = await fetch(base + '/api/admin/flags', {
+    method: 'POST', headers: auth, body: 'null'
+  }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  check('malformed admin body is a 400, not a 500', () => {
+    assert.equal(nullBody.status, 400);
+  });
+
+  const longUser = await get('/api/flags?user=' + 'x'.repeat(300));
+  check('an over-long user id is refused with 400', () => {
+    assert.equal(longUser.status, 400);
+  });
+
+  const longCountry = await get('/api/flags?user=u_1&country=EGYPT');
+  check('an over-long country is refused with 400', () => {
+    assert.equal(longCountry.status, 400);
+  });
+
   const del = await fetch(base + '/api/admin/flags/checkout-v2', { method: 'DELETE', headers: auth });
   check('delete removes the flag', () => assert.equal(del.status, 200));
 

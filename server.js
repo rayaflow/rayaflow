@@ -39,6 +39,51 @@ const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 let db = { flags: [], version: 1, updatedAt: new Date().toISOString() };
 
+
+// ---- public API protection -------------------------------------------------
+// Per-IP token bucket, in memory. Enough to stop a script hammering the public
+// endpoints from one address; not a distributed limiter.
+const RATE_LIMIT = 120;          // requests
+const RATE_WINDOW_MS = 60000;    // per minute
+const hits = new Map();
+
+function rateLimit(ip) {
+  const now = Date.now();
+  let entry = hits.get(ip);
+  if (!entry || now - entry.start >= RATE_WINDOW_MS) {
+    entry = { start: now, count: 0 };
+    hits.set(ip, entry);
+  }
+  entry.count += 1;
+  if (hits.size > 5000) hits.clear();  // keep the map from growing forever
+  if (entry.count <= RATE_LIMIT) return { ok: true };
+  const retryAfter = Math.ceil((entry.start + RATE_WINDOW_MS - now) / 1000);
+  return { ok: false, retryAfter: retryAfter > 0 ? retryAfter : 1 };
+}
+
+function clientIp(req) {
+  const forwarded = req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded) return forwarded.split(',')[0].trim();
+  return (req.socket && req.socket.remoteAddress) || 'unknown';
+}
+
+// Explicit maximums. Anything longer is refused instead of being truncated.
+const MAX_CONTEXT = { user: 256, country: 3, plan: 128, version: 32 };
+
+function contextProblem(ctx) {
+  for (const field of Object.keys(MAX_CONTEXT)) {
+    const value = ctx[field] || '';
+    if (value.length > MAX_CONTEXT[field]) {
+      return field + ' must be at most ' + MAX_CONTEXT[field] + ' characters';
+    }
+  }
+  return null;
+}
+
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
 function load() {
   let raw;
   try {
@@ -306,10 +351,23 @@ async function handle(req, res) {
     return;
   }
 
+  if (url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/admin')) {
+    const limited = rateLimit(clientIp(req));
+    if (!limited.ok) {
+      send(res, 429, { error: 'too many requests, slow down' }, { 'Retry-After': String(limited.retryAfter) });
+      return;
+    }
+  }
+
   // public: every flag for one user, cacheable
   if (url.pathname === '/api/flags' && req.method === 'GET') {
     const userId = url.searchParams.get('user') || '';
     const ctx = contextFrom(url, userId);
+    const badContext = contextProblem(ctx);
+    if (badContext) {
+      send(res, 400, { error: badContext });
+      return;
+    }
     const etag = etagFor();
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, { ETag: etag, 'Cache-Control': 'public, max-age=15, must-revalidate' });
@@ -383,6 +441,10 @@ async function handle(req, res) {
         send(res, 400, { error: err.message });
         return;
       }
+      if (!isPlainObject(body)) {
+        send(res, 400, { error: 'body must be a JSON object' });
+        return;
+      }
       const flag = clean(body, { createdAt: new Date().toISOString() });
       const problem = validate(flag);
       if (problem) {
@@ -411,6 +473,10 @@ async function handle(req, res) {
         body = await readBody(req);
       } catch (err) {
         send(res, 400, { error: err.message });
+        return;
+      }
+      if (!isPlainObject(body)) {
+        send(res, 400, { error: 'body must be a JSON object' });
         return;
       }
       const next = clean(Object.assign({}, body, { key: existing.key }), existing);

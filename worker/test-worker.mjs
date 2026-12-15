@@ -14,6 +14,7 @@ async function check(name, fn) {
 const store = new Map();
 const env = {
   ADMIN_TOKEN: 'adm_test',
+  RATE_LIMIT: '100000',
   FLAGS: {
     get: async (k) => (store.has(k) ? store.get(k) : null),
     put: async (k, v) => { store.set(k, v); }
@@ -152,6 +153,34 @@ await check('targeting: country-miss on the worker engine', async () => {
   const flag = { key: 'geo', state: 'on', targeting: { countries: 'EG' } };
   assert.equal(evaluateAll([flag], { user: 'u_1', country: 'US' })[flag.key], false);
   assert.equal(evaluateAll([flag], { user: 'u_1', country: 'EG' })[flag.key], true);
+});
+
+
+await check('malformed admin body is a 400, not a 500', async () => {
+  const res = await call('/api/admin/flags', { method: 'POST', headers: auth, body: 'null' });
+  assert.equal(res.status, 400);
+  const arr = await call('/api/admin/flags', { method: 'POST', headers: auth, body: '[1,2]' });
+  assert.equal(arr.status, 400);
+});
+
+await check('an over-long user id is refused with 400', async () => {
+  const res = await call('/api/flags?user=' + 'x'.repeat(300));
+  assert.equal(res.status, 400);
+});
+
+await check('an over-long country is refused with 400', async () => {
+  const res = await call('/api/flags?user=u_1&country=EGYPT');
+  assert.equal(res.status, 400);
+});
+
+await check('the rate limit answers 429 once the bucket is empty', async () => {
+  const tight = { ADMIN_TOKEN: 'adm_test', RATE_LIMIT: '2', FLAGS: env.FLAGS };
+  let last = 0;
+  for (let i = 0; i < 5; i++) {
+    const res = await worker.fetch(new Request(base + '/api/health?n=' + i), tight);
+    last = res.status;
+  }
+  assert.equal(last, 429);
 });
 
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed');

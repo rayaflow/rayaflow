@@ -104,6 +104,45 @@ function reason(flag, context) {
 
 // ----------------------------------------------------------------- store
 
+
+// ---- public API protection -------------------------------------------------
+// Per-IP token bucket. A Worker isolate has its own memory, so this is a
+// best-effort limit per isolate, not a global one. Put a real rate limit at the
+// edge if you need a hard guarantee.
+const RATE_LIMIT_DEFAULT = 120;
+const RATE_WINDOW_MS = 60000;
+const hits = new Map();
+
+function rateLimit(ip, limit) {
+  const now = Date.now();
+  let entry = hits.get(ip);
+  if (!entry || now - entry.start >= RATE_WINDOW_MS) {
+    entry = { start: now, count: 0 };
+    hits.set(ip, entry);
+  }
+  entry.count += 1;
+  if (hits.size > 5000) hits.clear();
+  if (entry.count <= limit) return { ok: true };
+  const retryAfter = Math.ceil((entry.start + RATE_WINDOW_MS - now) / 1000);
+  return { ok: false, retryAfter: retryAfter > 0 ? retryAfter : 1 };
+}
+
+const MAX_CONTEXT = { user: 256, country: 3, plan: 128, version: 32 };
+
+function contextProblem(ctx) {
+  for (const field of Object.keys(MAX_CONTEXT)) {
+    const value = ctx[field] || '';
+    if (value.length > MAX_CONTEXT[field]) {
+      return field + ' must be at most ' + MAX_CONTEXT[field] + ' characters';
+    }
+  }
+  return null;
+}
+
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
 async function readConfig(env) {
   const raw = await env.FLAGS.get(CONFIG_KEY);
   if (!raw) return { version: 0, updatedAt: new Date(0).toISOString(), flags: [] };
@@ -267,6 +306,15 @@ async function handle(request, env) {
     });
   }
 
+  if (path.startsWith('/api/') && !path.startsWith('/api/admin')) {
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    const limit = Number((env && env.RATE_LIMIT) || RATE_LIMIT_DEFAULT);
+    const limited = rateLimit(ip, limit > 0 ? limit : RATE_LIMIT_DEFAULT);
+    if (!limited.ok) {
+      return json({ error: 'too many requests, slow down' }, 429, Object.assign({ 'Retry-After': String(limited.retryAfter) }, CORS));
+    }
+  }
+
   if (path === '/api/health') {
     const config = await readConfig(env);
     return json({ ok: true, flags: config.flags.length, version: config.version, runtime: 'worker' }, 200, CORS);
@@ -281,6 +329,8 @@ async function handle(request, env) {
       plan: url.searchParams.get('plan') || '',
       version: url.searchParams.get('version') || ''
     };
+    const badContext = contextProblem(ctx);
+    if (badContext) return json({ error: badContext }, 400, CORS);
     const tag = etagOf(config.flags);
     if (request.headers.get('If-None-Match') === tag) {
       return new Response(null, { status: 304, headers: Object.assign({ ETag: tag, 'Cache-Control': 'public, max-age=15' }, CORS) });
@@ -303,6 +353,8 @@ async function handle(request, env) {
       plan: url.searchParams.get('plan') || '',
       version: url.searchParams.get('version') || ''
     };
+    const badContext = contextProblem(ctx);
+    if (badContext) return json({ error: badContext }, 400, CORS);
     const flag = config.flags.find((one) => one.key === key);
     if (!flag) return json({ error: 'unknown flag', key }, 404, CORS);
     return json({
@@ -337,6 +389,7 @@ async function handle(request, env) {
       } catch (err) {
         return json({ error: 'invalid JSON' }, 400, CORS);
       }
+      if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, CORS);
       const flag = clean(body, { createdAt: new Date().toISOString() });
       const problem = validate(flag);
       if (problem) return json({ error: problem }, 400, CORS);
@@ -354,6 +407,7 @@ async function handle(request, env) {
       } catch (err) {
         return json({ error: 'invalid JSON' }, 400, CORS);
       }
+      if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, CORS);
       const next = clean(Object.assign({}, body, { key: existing.key }), existing);
       const problem = validate(next);
       if (problem) return json({ error: problem }, 400, CORS);
