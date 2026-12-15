@@ -441,6 +441,13 @@ http.createServer(function (req, res) {
   });
 }).listen(PORT, function () {
   console.log('Rayaflow on http://localhost:' + PORT);
-  console.log('admin token: ' + TOKEN);
+  // Never print the token itself. When it came from the environment it is a
+  // real secret and this log is often shipped somewhere; when it was generated
+  // we say where to find it instead of putting it in the log.
+  if (process.env.ADMIN_TOKEN) {
+    console.log('admin token: from ADMIN_TOKEN (not printed)');
+  } else {
+    console.log('admin token: generated, see .rayaflow-token next to the flags file');
+  }
   console.log('flags file: ' + DATA_FILE);
 });
