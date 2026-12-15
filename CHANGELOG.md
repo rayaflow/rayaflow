@@ -1,0 +1,50 @@
+# Changelog
+
+## v1.0.0 — 16 December 2026
+
+First release. Small on purpose: one config, one storage location, three SDKs.
+
+**What it does**
+
+- Flags in four shapes: on for everyone, off for everyone, a percentage rollout,
+  and a named list of users. Percentage bucketing is
+  `hash32(key + ':' + user) % 100 < percent`, computed the same way in the server,
+  the Worker and the browser SDK, so a user keeps their bucket everywhere.
+- Property targeting: `countries` (ISO codes), `plans`, and `minVersion` /
+  `maxVersion` with numeric comparison (`1.10` is above `1.9`). Targeting is
+  checked before the flag state, so a percentage rollout only reaches the users
+  the targeting admits. `reason()` explains a miss as `country-miss`, `plan-miss`
+  or `version-miss`.
+- Two ways to run the same code: a Cloudflare Worker backed by Workers KV, or one
+  Node process reading and writing a JSON file.
+- Public read API: `GET /api/flags?user=ID&country=EG&plan=pro&version=2.4`
+  returns resolved booleans, `GET /api/config` returns the raw configuration,
+  `GET /api/health` returns a liveness answer. No account needed to read.
+- Admin API behind `Authorization: Bearer <ADMIN_TOKEN>` for create, update and
+  delete, plus a static dashboard served from the same origin.
+- SDKs: browser (`sdk.js`, one script tag, snapshot mode for offline demos),
+  Node (`packages/node`) and Python (`packages/python`, standard library only).
+  All three fail safe: a flag reads `false` until an answer arrives, keeps the
+  last good answer for 24 hours, then falls back to `false`.
+- Tests: 42 in `test.mjs` (engine, SDK snapshot, live server over HTTP),
+  17 in `worker/test-worker.mjs` (Worker against a stubbed KV, engine parity),
+  7 in the Node package, 6 in the Python package.
+
+**What it deliberately does not do**
+
+- No audit log, no approvals, no separate staging and production environments
+  inside the service. Run two deployments if you need two environments.
+- No experiment analytics, no metrics, no dashboards beyond the flag list.
+- No targeting by arbitrary attributes, no segment builder, no user database.
+- No rate limiting of its own: put it behind your edge or a proxy if you need it.
+- No uptime guarantee, no support contract, no multi-region write.
+- `GET /api/config` is public on purpose. Do not put secrets in the configuration,
+  and know that named-user lists are readable by anyone who asks.
+- A cached `on` answer can survive a network outage for up to 24 hours, so this is
+  not an instant emergency kill switch when the client cannot reach the API.
+
+**Known limits**
+
+- Workers KV propagation means a flag change can take 45 to 60 seconds to appear
+  on the hosted Worker. The Node mode is immediate.
+- The hosted API is a demo deployment, not a service with a support promise.

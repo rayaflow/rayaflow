@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 
 __all__ = ["Rayaflow", "init"]
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 DEFAULT_TIMEOUT = 2.0
 DEFAULT_TTL = 24 * 60 * 60

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rayaflow"
-version = "0.1.0"
+version = "1.0.0"
 description = "Rayaflow feature flags for Python: one call, fails safe to a default value."
 readme = "README.md"
 requires-python = ">=3.8"
