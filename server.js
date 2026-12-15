@@ -42,9 +42,18 @@ function load() {
   }
 }
 
+// A change must always move updatedAt forward, even when two writes land in
+// the same millisecond, so clients can trust it as a change marker.
+function nextTimestamp(previous) {
+  const now = Date.now();
+  const last = Date.parse(previous || '');
+  const stamp = Number.isFinite(last) && last >= now ? last + 1 : now;
+  return new Date(stamp).toISOString();
+}
+
 function save() {
   db.version = (db.version || 0) + 1;
-  db.updatedAt = new Date().toISOString();
+  db.updatedAt = nextTimestamp(db.updatedAt);
   const tmp = DATA_FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(db, null, 2) + '\n');
   fs.renameSync(tmp, DATA_FILE);
