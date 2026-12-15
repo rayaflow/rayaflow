@@ -183,5 +183,20 @@ await check('the rate limit answers 429 once the bucket is empty', async () => {
   assert.equal(last, 429);
 });
 
+
+await check('the dashboard is served with a CSP and no framing', async () => {
+  const res = await call('/');
+  const csp = res.headers.get('content-security-policy') || '';
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /script-src 'self'/);
+  assert.equal(res.headers.get('x-frame-options'), 'DENY');
+});
+
+await check('the dashboard never persists the admin token', async () => {
+  const res = await call('/app.js');
+  const src = await res.text();
+  assert.ok(src.indexOf("localStorage.setItem('rayaflow:token'") === -1, 'token must not be written to localStorage');
+});
+
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed');
 if (fails.length) process.exit(1);

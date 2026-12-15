@@ -189,6 +189,28 @@ static HTML, CSS, JS and brand assets, deployed to Cloudflare Pages with
 `npx wrangler pages deploy . --project-name rayaflow-demo --branch main` from inside `site/`.
 No build step. See [`site/README.md`](site/README.md).
 
+## Known limitation: concurrent admin writes
+
+Admin writes are read-modify-write: the server reads the whole configuration,
+changes one flag, and writes the whole configuration back. There is no
+compare-and-swap in Workers KV, so if two people save at the same moment on the
+Worker, the later write wins and the earlier change is lost. The Node mode has
+the same shape, but one process serialises its own writes, so the window is much
+smaller.
+
+What to do if you self-host:
+
+- Edit flags from one tab. Two admins editing at the same time can lose a change.
+- Prefer the Node mode when several people manage flags, and run exactly one
+  process against the data file. Two processes on the same JSON file will
+  overwrite each other.
+- Treat the configuration as the source of truth and keep a copy of it in git if
+  the flags matter. `GET /api/config` returns it in one request.
+- If you need real concurrency, put a Durable Object or a database with
+  conditional writes behind the admin endpoints; the flag evaluation path does
+  not need to change.
+
+
 ## License
 
 MIT. See `LICENSE`.

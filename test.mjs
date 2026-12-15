@@ -296,6 +296,18 @@ if (!up) {
     assert.equal(longCountry.status, 400);
   });
 
+  const dash = await fetch(base + '/');
+  check('the dashboard is served with a CSP and no framing', () => {
+    const csp = dash.headers.get('content-security-policy') || '';
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.equal(dash.headers.get('x-frame-options'), 'DENY');
+  });
+
+  const appJs = await (await fetch(base + '/app.js')).text();
+  check('the dashboard never persists the admin token', () => {
+    assert.equal(appJs.indexOf("localStorage.setItem('rayaflow:token'"), -1);
+  });
+
   const del = await fetch(base + '/api/admin/flags/checkout-v2', { method: 'DELETE', headers: auth });
   check('delete removes the flag', () => assert.equal(del.status, 200));
 

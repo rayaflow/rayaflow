@@ -104,6 +104,15 @@ function reason(flag, context) {
 // Per-IP token bucket. A Worker isolate has its own memory, so this is a
 // best-effort limit per isolate, not a global one. Put a real rate limit at the
 // edge if you need a hard guarantee.
+// The dashboard holds an admin token in memory, so keep script sources tight and
+// refuse to be framed. frame-ancestors cannot be set from a meta tag, only here.
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer'
+};
+
 const RATE_LIMIT_DEFAULT = 120;
 const RATE_WINDOW_MS = 60000;
 const hits = new Map();
@@ -297,7 +306,7 @@ async function handle(request, env) {
   if (path === '/' || path === '/index.html') {
     return new Response(DASHBOARD_HTML, {
       status: 200,
-      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }
+      headers: Object.assign({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }, SECURITY_HEADERS)
     });
   }
 

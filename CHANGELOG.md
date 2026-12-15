@@ -1,5 +1,34 @@
 # Changelog
 
+## v1.0.1 — 16 December 2026
+
+Fixes from an external code and dashboard review. No new features.
+
+- **Security:** the dashboard no longer keeps the admin token in localStorage. It
+  lives in memory for the page session, so a reload asks for it again. Anything in
+  localStorage is readable by any script that ever runs on that origin.
+- **Security:** the dashboard is now served with a Content-Security-Policy
+  (`default-src 'self'`, `frame-ancestors 'none'`, `object-src 'none'`),
+  `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and
+  `Referrer-Policy: no-referrer`.
+- **Security:** the Node server no longer prints the admin token on startup. It
+  says where the token came from instead.
+- **Data safety:** a corrupt or unreadable flags file no longer resets to an empty
+  configuration. The server exits with a message and writes nothing, so a corrupt
+  file cannot be overwritten with an empty one.
+- **Public API:** a per-IP rate limit of 120 requests a minute, answering 429 with
+  `Retry-After`. On the Worker it is per isolate and overridable with a
+  `RATE_LIMIT` variable.
+- **Public API:** explicit maximums on the evaluation context, refused with 400
+  instead of truncated: user 256 characters, country 3, plan 128, version 32.
+- **Admin API:** a body that is not a JSON object (`null`, an array, a string) is
+  a 400 instead of a 500.
+- Documented the read-modify-write limitation of admin writes in the README, with
+  what a self-hoster should do about it.
+
+Tests: 47 in `test.mjs`, 23 in `worker/test-worker.mjs`, 7 in the Node package,
+6 in the Python package.
+
 ## v1.0.0 — 16 December 2026
 
 First release. Small on purpose: one config, one storage location, three SDKs.

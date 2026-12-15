@@ -313,17 +313,27 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8'
 };
 
+// The dashboard holds an admin token in memory, so keep script sources tight and
+// refuse to be framed. frame-ancestors cannot be set from a meta tag, only here.
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer'
+};
+
 function serveFile(res, filePath) {
   fs.readFile(filePath, function (err, data) {
     if (err) {
       send(res, 404, { error: 'not found' });
       return;
     }
-    res.writeHead(200, {
+    const isHtml = (MIME[path.extname(filePath)] || '').indexOf('text/html') === 0;
+    res.writeHead(200, Object.assign({
       'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream',
       'Content-Length': data.length,
       'Cache-Control': 'no-cache'
-    });
+    }, isHtml ? SECURITY_HEADERS : {}));
     res.end(data);
   });
 }

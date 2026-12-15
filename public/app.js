@@ -2,7 +2,9 @@
   'use strict';
 
   var $ = function (id) { return document.getElementById(id); };
-  var token = localStorage.getItem('rayaflow:token') || '';
+  // Kept in memory only. Anything in localStorage is readable by any script
+  // that ever runs on this origin, and this token is full admin access.
+  var token = '';
   var flags = [];
 
   function status(text, kind) {
@@ -158,7 +160,7 @@
   $('auth-form').addEventListener('submit', function (event) {
     event.preventDefault();
     token = $('token').value.trim();
-    localStorage.setItem('rayaflow:token', token);
+    // deliberately not persisted: re-entering it after a reload is the cost
     load();
   });
 
