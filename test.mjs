@@ -419,6 +419,42 @@ if (!up) {
   const delOk = await fetch(base + '/api/admin/flags/oc-flag?rev=' + (await revOf('oc-flag')), { method: 'DELETE', headers: auth });
   check('a delete with the current rev works', () => assert.equal(delOk.status, 200));
 
+  // ---- v1.2.1 regressions ---------------------------------------------
+  const etagA = (await get('/api/flags?user=u_alpha')).headers.get('etag');
+  const etagB = (await get('/api/flags?user=u_beta')).headers.get('etag');
+  check('the ETag differs per user, because the answer differs per user', () => {
+    assert.notEqual(etagA, etagB);
+  });
+
+  const etagC = (await get('/api/flags?user=u_alpha&country=EG')).headers.get('etag');
+  check('the ETag changes when the targeting context changes', () => {
+    assert.notEqual(etagA, etagC);
+  });
+
+  await fetch(base + '/api/admin/flags', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'targeted', state: 'on', targeting: { countries: 'EG,SA' } })
+  });
+  const adminList = await get('/api/admin/flags', auth);
+  const targeted = adminList.body.flags.filter((f) => f.key === 'targeted')[0];
+  check('the admin view returns the targeting rules', () => {
+    assert.ok(targeted.targeting, 'targeting must be visible to an admin');
+    assert.equal(targeted.targeting.countries, 'EG,SA');
+  });
+
+  const logWithTargeting = await get('/api/admin/changelog', auth);
+  const targetingEntry = logWithTargeting.body.entries.filter((e) => e.key === 'targeted')[0];
+  check('the change log records targeting too', () => {
+    assert.ok(targetingEntry.after.targeting, 'the logged after-state must carry targeting');
+  });
+
+  const tooBig = await fetch(base + '/api/admin/flags', {
+    method: 'POST', headers: auth, body: JSON.stringify({ key: 'x', name: 'y'.repeat(200000) })
+  });
+  check('an oversized admin body is refused', () => assert.equal(tooBig.status, 400));
+
+  await fetch(base + '/api/admin/flags/targeted?rev=' + targeted.rev, { method: 'DELETE', headers: auth });
+
   const del = await fetch(base + '/api/admin/flags/checkout-v2?rev=' + (await revOf('checkout-v2')), { method: 'DELETE', headers: auth });
   check('delete removes the flag', () => assert.equal(del.status, 200));
 

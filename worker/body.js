@@ -224,31 +224,42 @@ function logWrite(config, action, name, key, before, after) {
   while (config.changelog.length > CHANGELOG_MAX) config.changelog.shift();
 }
 
+// A missing value means "first run". A value that exists but cannot be read is a
+// storage failure: returning an empty configuration there would let the next
+// write persist the empty one over the real data.
+class ConfigCorruptError extends Error {
+  constructor(detail) {
+    super('stored configuration is unreadable: ' + detail);
+    this.name = 'ConfigCorruptError';
+  }
+}
+
 async function readConfig(env) {
   const raw = await env.FLAGS.get(CONFIG_KEY);
   if (!raw) return blankConfig();
+  let parsed;
   try {
-    const parsed = JSON.parse(raw);
-    const environments = emptyEnvironments();
-    if (parsed && parsed.environments && typeof parsed.environments === 'object') {
-      for (const one of ENVS) {
-        if (Array.isArray(parsed.environments[one])) environments[one] = parsed.environments[one];
-      }
-    } else if (parsed && Array.isArray(parsed.flags)) {
-      // v1 stored one flat array. Treat it as production.
-      environments.production = parsed.flags;
-    } else {
-      return blankConfig();
-    }
-    return {
-      version: parsed.version || 0,
-      updatedAt: parsed.updatedAt || '',
-      environments: environments,
-      changelog: Array.isArray(parsed.changelog) ? parsed.changelog : []
-    };
+    parsed = JSON.parse(raw);
   } catch (err) {
-    return blankConfig();
+    throw new ConfigCorruptError('not valid JSON');
   }
+  const environments = emptyEnvironments();
+  if (parsed && parsed.environments && typeof parsed.environments === 'object') {
+    for (const one of ENVS) {
+      if (Array.isArray(parsed.environments[one])) environments[one] = parsed.environments[one];
+    }
+  } else if (parsed && Array.isArray(parsed.flags)) {
+    // v1 stored one flat array. Treat it as production.
+    environments.production = parsed.flags;
+  } else {
+    throw new ConfigCorruptError('no environments and no flags array');
+  }
+  return {
+    version: parsed.version || 0,
+    updatedAt: parsed.updatedAt || '',
+    environments: environments,
+    changelog: Array.isArray(parsed.changelog) ? parsed.changelog : []
+  };
 }
 
 // A change must always move updatedAt forward, even when two writes land in
@@ -283,6 +294,7 @@ function publicFlag(flag) {
   return {
     key: flag.key,
     rev: Number(flag.rev) || 1,
+    targeting: flag.targeting || null,
     name: flag.name,
     description: flag.description || '',
     state: flag.state,
@@ -374,8 +386,8 @@ function text(body, type) {
   });
 }
 
-function etagOf(flags) {
-  return '"' + hash32(JSON.stringify(flags)).toString(16) + '"';
+function etagOf(seed) {
+  return '"' + hash32(String(seed)).toString(16) + '"';
 }
 
 async function authorized(req, env) {
@@ -435,7 +447,7 @@ async function handle(request, env) {
     if (badContext) return json({ error: badContext }, 400, CORS);
     const stage = envFrom(url);
     const flagsInEnv = flagsOf(config, stage);
-    const tag = etagOf(stage + ':' + JSON.stringify(flagsInEnv));
+    const tag = etagOf(stage + ':' + [ctx.user, ctx.country, ctx.plan, ctx.version].join('|') + ':' + JSON.stringify(flagsInEnv));
     if (request.headers.get('If-None-Match') === tag) {
       return new Response(null, { status: 304, headers: Object.assign({ ETag: tag, 'Cache-Control': 'public, max-age=15' }, CORS) });
     }
@@ -611,6 +623,14 @@ async function handle(request, env) {
 
 export default {
   fetch(request, env) {
-    return handle(request, env).catch((err) => json({ error: 'worker error', detail: String((err && err.message) || err) }, 500, CORS));
+    return handle(request, env).catch((err) => {
+      if (err && err.name === 'ConfigCorruptError') {
+        return json({
+          error: 'storage-unreadable',
+          message: err.message + '. Nothing has been written. Restore the value in KV or delete it to start empty.'
+        }, 500, CORS);
+      }
+      return json({ error: 'worker error', detail: String((err && err.message) || err) }, 500, CORS);
+    });
   }
 };

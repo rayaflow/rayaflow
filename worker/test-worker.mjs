@@ -281,5 +281,41 @@ await check('optimistic concurrency: no rev is 428, a stale rev is 409, one race
   assert.equal(delOk.status, 200);
 });
 
+
+await check('a corrupt stored configuration is refused, not overwritten', async () => {
+  const saved = store.get('config');
+  store.set('config', '{not json');
+  const read = await call('/api/admin/flags', { headers: auth });
+  assert.equal(read.status, 500);
+  const body = await read.json();
+  assert.equal(body.error, 'storage-unreadable');
+  const write = await call('/api/admin/flags', {
+    method: 'POST', headers: auth, body: JSON.stringify({ key: 'should-not-exist', state: 'on' })
+  });
+  assert.equal(write.status, 500);
+  assert.equal(store.get('config'), '{not json', 'the corrupt value must not be replaced by a write');
+  if (saved === undefined) store.delete('config'); else store.set('config', saved);
+});
+
+await check('the ETag depends on the user, not just the flags', async () => {
+  const a = await call('/api/flags?user=u_alpha');
+  const b = await call('/api/flags?user=u_beta');
+  assert.notEqual(a.headers.get('etag'), b.headers.get('etag'));
+});
+
+await check('the admin view and the change log carry targeting', async () => {
+  await call('/api/admin/flags', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'targeted', state: 'on', targeting: { countries: 'EG' } })
+  });
+  const list = await (await call('/api/admin/flags', { headers: auth })).json();
+  const one = list.flags.filter((f) => f.key === 'targeted')[0];
+  assert.ok(one.targeting);
+  assert.equal(one.targeting.countries, 'EG');
+  const log = await (await call('/api/admin/changelog', { headers: auth })).json();
+  const entry = log.entries.filter((e) => e.key === 'targeted')[0];
+  assert.ok(entry.after.targeting);
+});
+
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed');
 if (fails.length) process.exit(1);

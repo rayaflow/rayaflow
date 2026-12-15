@@ -211,6 +211,14 @@ promote is appended to the change log (last 200 entries), which the dashboard
 shows under the flag list.
 
 
+### Snapshots and named-user flags
+
+`GET /api/config` never returns user ids, so a snapshot taken from it cannot
+evaluate `list` flags offline: every named user reads as off. That is deliberate
+(the endpoint is public). For a snapshot that includes named users, export from
+the admin API instead, or write the snapshot by hand.
+
+
 ## Concurrent admin writes
 
 Every flag carries a `rev`. A write must send the revision it read, and a write

@@ -206,12 +206,19 @@ function nextTimestamp(previous) {
   return new Date(stamp).toISOString();
 }
 
+// Build the next state, write it, and only then make it the live state. A failed
+// write must not leave the process serving data that was never stored.
 function save() {
-  db.version = (db.version || 0) + 1;
-  db.updatedAt = nextTimestamp(db.updatedAt);
+  const candidate = {
+    environments: db.environments,
+    changelog: db.changelog,
+    version: (db.version || 0) + 1,
+    updatedAt: nextTimestamp(db.updatedAt)
+  };
   const tmp = DATA_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2) + '\n');
+  fs.writeFileSync(tmp, JSON.stringify(candidate, null, 2) + '\n');
   fs.renameSync(tmp, DATA_FILE);
+  db = candidate;
 }
 
 function adminToken() {
@@ -262,15 +269,26 @@ function authorized(req) {
   }
 }
 
+const MAX_BODY_BYTES = 100000;
+
 function readBody(req) {
   return new Promise(function (resolve, reject) {
     let raw = '';
+    let bytes = 0;
+    let tooBig = false;
     req.on('data', function (chunk) {
+      if (tooBig) return;  // stop keeping it, but let the socket drain
+      bytes += chunk.length;
+      if (bytes > MAX_BODY_BYTES) {
+        tooBig = true;
+        raw = '';
+        reject(new Error('body too large'));
+        return;
+      }
       raw += chunk;
-      if (raw.length > 100000) reject(new Error('body too large'));
     });
     req.on('end', function () {
-      if (!raw) return resolve({});
+      if (tooBig || !raw) return tooBig ? undefined : resolve({});
       try {
         resolve(JSON.parse(raw));
       } catch (err) {
@@ -358,6 +376,7 @@ function publicFlag(flag) {
   return {
     key: flag.key,
     rev: Number(flag.rev) || 1,
+    targeting: flag.targeting || null,
     name: flag.name,
     description: flag.description || '',
     state: flag.state,
@@ -375,9 +394,10 @@ function flagsPayload(env) {
   };
 }
 
-function etagFor(env) {
+function etagFor(env, ctx) {
+  const context = ctx ? [ctx.user, ctx.country, ctx.plan, ctx.version].join('|') : '';
   return '"' + crypto.createHash('sha1')
-    .update(env + ':' + JSON.stringify(flagsOf(env)))
+    .update(env + ':' + context + ':' + JSON.stringify(flagsOf(env)))
     .digest('hex')
     .slice(0, 20) + '"';
 }
@@ -461,7 +481,7 @@ async function handle(req, res) {
       return;
     }
     const env = envFrom(url);
-    const etag = etagFor(env);
+    const etag = etagFor(env, ctx);
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, { ETag: etag, 'Cache-Control': 'public, max-age=15, must-revalidate' });
       res.end();
@@ -623,16 +643,18 @@ async function handle(req, res) {
 
     if (parts.length === 4 && parts[3] && req.method === 'PATCH') {
       const key = decodeURIComponent(parts[3]);
-      const existing = findFlag(env, key);
-      if (!existing) {
-        send(res, 404, { error: 'unknown flag', key: key });
-        return;
-      }
+      // Read the body BEFORE looking at the flag: the flag has to be the one that
+      // exists at the moment of the check, not one captured before the await.
       let body;
       try {
         body = await readBody(req);
       } catch (err) {
         send(res, 400, { error: err.message });
+        return;
+      }
+      const existing = findFlag(env, key);
+      if (!existing) {
+        send(res, 404, { error: 'unknown flag', key: key });
         return;
       }
       if (!isPlainObject(body)) {

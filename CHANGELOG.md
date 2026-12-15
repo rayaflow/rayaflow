@@ -1,5 +1,36 @@
 # Changelog
 
+## v1.2.1 — 16 December 2026
+
+Fixes from a fresh external review of v1.2.0. No new features.
+
+- **Data loss:** a stored configuration that exists but cannot be parsed is now a
+  storage failure, not an empty configuration. The Worker answers
+  `500 storage-unreadable` and refuses writes, instead of letting the next write
+  persist an empty config over the real one. The Node server already failed
+  loudly; both now behave the same way.
+- **Data loss:** the Node server persists the next state to disk before making it
+  the live state. A failed write can no longer leave the process serving data
+  that was never stored.
+- **Lost updates:** the Node PATCH handler reads the request body before looking
+  up the flag, so two concurrent writes can no longer both hold the flag as it
+  was before either of them ran.
+- **Caching:** the public ETag now covers the evaluation context (user, country,
+  plan, version) as well as the configuration. Two different users can no longer
+  share a 304 for different answers.
+- **Admin API:** the admin flag view and the change log now include a flag's
+  `targeting`, so an administrator can see and audit targeting rules.
+- **Request size:** the Node body reader stops accumulating once a request is over
+  100 KB instead of reading the rest into memory.
+
+Known limitation, documented rather than changed: a snapshot exported from
+`GET /api/config` cannot evaluate `list` flags, because that endpoint
+deliberately never includes user ids. Use the admin export or a hand-written
+snapshot for named-user flags.
+
+Tests: 66 in `test.mjs`, 31 in `worker/test-worker.mjs`, 7 in the Node package,
+6 in the Python package.
+
 ## v1.2.0 — 16 December 2026
 
 Optimistic concurrency on the admin API: two people editing the same flag at the
