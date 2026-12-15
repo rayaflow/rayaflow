@@ -163,6 +163,25 @@ await check('targeting: country-miss on the worker engine', async () => {
 });
 
 
+await check('percent outside 0-100 is refused, not clamped', async () => {
+  const high = await call('/api/admin/flags', {
+    method: 'POST', headers: auth, body: JSON.stringify({ key: 'pct999', state: 'percent', percent: 999 })
+  });
+  assert.equal(high.status, 400);
+  const low = await call('/api/admin/flags', {
+    method: 'POST', headers: auth, body: JSON.stringify({ key: 'pctneg', state: 'percent', percent: -1 })
+  });
+  assert.equal(low.status, 400);
+  const word = await call('/api/admin/flags', {
+    method: 'POST', headers: auth, body: JSON.stringify({ key: 'pctword', state: 'percent', percent: 'half' })
+  });
+  assert.equal(word.status, 400);
+  const ok = await call('/api/admin/flags', {
+    method: 'POST', headers: auth, body: JSON.stringify({ key: 'pctok', state: 'percent', percent: 42 })
+  });
+  assert.equal(ok.status, 201);
+});
+
 await check('malformed admin body is a 400, not a 500', async () => {
   const res = await call('/api/admin/flags', { method: 'POST', headers: auth, body: 'null' });
   assert.equal(res.status, 400);

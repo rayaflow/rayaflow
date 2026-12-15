@@ -336,7 +336,9 @@ function clean(input, existing) {
   if (typeof input.name === 'string') flag.name = input.name.trim().slice(0, 120);
   if (typeof input.description === 'string') flag.description = input.description.trim().slice(0, 500);
   if (typeof input.state === 'string') flag.state = input.state;
-  if (input.percent !== undefined) flag.percent = Math.max(0, Math.min(100, Math.round(Number(input.percent) || 0)));
+  // Keep the number the caller sent. Clamping here would turn percent 999 into
+  // 100 and hide the mistake; validate() refuses it instead.
+  if (input.percent !== undefined) flag.percent = Number(input.percent);
   if (input.users !== undefined) {
     const list = Array.isArray(input.users) ? input.users : String(input.users).split(/[\s,]+/);
     flag.users = list.map((one) => String(one).trim()).filter(Boolean).slice(0, 5000);
@@ -357,7 +359,10 @@ function clean(input, existing) {
 function validate(flag) {
   if (!KEY_RE.test(flag.key || '')) return 'flag key must be 1 to 64 characters: letters, numbers, dot, dash or underscore';
   if (STATES.indexOf(flag.state) === -1) return 'state must be one of on, off, percent, list';
-  if (flag.state === 'percent' && !(flag.percent >= 0 && flag.percent <= 100)) return 'percent must be 0 to 100';
+  if (flag.state === 'percent') {
+    const pct = Number(flag.percent);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) return 'percent must be a number from 0 to 100';
+  }
   if (flag.targeting) {
     const version = /^[0-9]+(\.[0-9]+)*$/;
     if (flag.targeting.minVersion && !version.test(flag.targeting.minVersion)) return 'minVersion must look like 1.2.3';

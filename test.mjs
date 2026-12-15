@@ -456,6 +456,29 @@ if (!up) {
     assert.ok(targetingEntry.after.targeting, 'the logged after-state must carry targeting');
   });
 
+  const p999 = await fetch(base + '/api/admin/flags', {
+    method: 'POST', headers: auth, body: JSON.stringify({ key: 'pct999', state: 'percent', percent: 999 })
+  }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  check('percent above 100 is refused, not clamped', () => {
+    assert.equal(p999.status, 400);
+    assert.match(p999.body.error, /percent/);
+  });
+
+  const pNeg = await fetch(base + '/api/admin/flags', {
+    method: 'POST', headers: auth, body: JSON.stringify({ key: 'pctneg', state: 'percent', percent: -5 })
+  });
+  check('a negative percent is refused', () => assert.equal(pNeg.status, 400));
+
+  const pWord = await fetch(base + '/api/admin/flags', {
+    method: 'POST', headers: auth, body: JSON.stringify({ key: 'pctword', state: 'percent', percent: 'half' })
+  });
+  check('a non-numeric percent is refused', () => assert.equal(pWord.status, 400));
+
+  const pOk = await fetch(base + '/api/admin/flags', {
+    method: 'POST', headers: auth, body: JSON.stringify({ key: 'pctok', state: 'percent', percent: 42 })
+  });
+  check('a percent inside the range still works', () => assert.equal(pOk.status, 201));
+
   const tooBig = await fetch(base + '/api/admin/flags', {
     method: 'POST', headers: auth, body: JSON.stringify({ key: 'x', name: 'y'.repeat(200000) })
   });
