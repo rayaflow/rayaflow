@@ -25,6 +25,9 @@
 
   var endpoint = (data.endpoint || origin || '').replace(/\/$/, '');
   var userId = data.user || '';
+  var country = (data.country || '').toUpperCase();
+  var plan = data.plan || '';
+  var version = data.version || '';
   var timeout = Number(data.timeout || 1500);
   var cacheKey = 'rayaflow:cache:' + userId;
 
@@ -43,8 +46,56 @@
     return h >>> 0;
   }
 
+  function compareVersion(a, b) {
+    var left = String(a || '0').split('.'), right = String(b || '0').split('.');
+    var len = Math.max(left.length, right.length);
+    for (var i = 0; i < len; i++) {
+      var l = parseInt(left[i], 10) || 0;
+      var r = parseInt(right[i], 10) || 0;
+      if (l !== r) return l < r ? -1 : 1;
+    }
+    return 0;
+  }
+
+  function listOf(value) {
+    if (!value) return null;
+    var list = Array.isArray(value) ? value : String(value).split(',');
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var item = String(list[i]).trim();
+      if (item) out.push(item);
+    }
+    return out.length ? out : null;
+  }
+
+  // Same targeting rule as the server, for the snapshot path.
+  function targetingMiss(flag) {
+    var t = flag && flag.targeting;
+    if (!t) return false;
+    var countries = listOf(t.countries);
+    if (countries) {
+      var cOk = false;
+      for (var i = 0; i < countries.length; i++) {
+        if (countries[i].toUpperCase() === country) { cOk = true; break; }
+      }
+      if (!cOk) return true;
+    }
+    var plans = listOf(t.plans);
+    if (plans) {
+      var pOk = false;
+      for (var j = 0; j < plans.length; j++) {
+        if (plans[j] === plan) { pOk = true; break; }
+      }
+      if (!pOk) return true;
+    }
+    if (t.minVersion && compareVersion(version, t.minVersion) < 0) return true;
+    if (t.maxVersion && compareVersion(version, t.maxVersion) > 0) return true;
+    return false;
+  }
+
   function evaluate(flag, user) {
     if (!flag) return false;
+    if (targetingMiss(flag)) return false;
     if (flag.state === 'on') return true;
     if (flag.state === 'off') return false;
     if (!user) return false;
@@ -104,7 +155,11 @@
     }
 
     try {
-      fetch(endpoint + '/api/flags?user=' + encodeURIComponent(userId), {
+      var qs = '?user=' + encodeURIComponent(userId);
+      if (country) qs += '&country=' + encodeURIComponent(country);
+      if (plan) qs += '&plan=' + encodeURIComponent(plan);
+      if (version) qs += '&version=' + encodeURIComponent(version);
+      fetch(endpoint + '/api/flags' + qs, {
         headers: { Accept: 'application/json' },
         credentials: 'omit'
       }).then(function (res) {

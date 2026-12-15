@@ -291,6 +291,59 @@ if (!up) {
   child.kill();
 }
 
+
+// ---------------------------------------------------------------- targeting
+
+const tflag = { key: 'geo', state: 'on', targeting: { countries: 'EG,SA', plans: 'pro', minVersion: '2.0', maxVersion: '3.5' } };
+
+check('targeting: matching country, plan and version is on', () => {
+  assert.equal(evaluate(tflag, { user: 'u_1', country: 'EG', plan: 'pro', version: '2.4' }), true);
+});
+
+check('targeting: country list is case-insensitive and comma separated', () => {
+  assert.equal(evaluate(tflag, { user: 'u_1', country: 'sa', plan: 'pro', version: '2.4' }), true);
+});
+
+check('targeting: wrong country is off with country-miss', () => {
+  assert.equal(evaluate(tflag, { user: 'u_1', country: 'US', plan: 'pro', version: '2.4' }), false);
+  assert.equal(reason(tflag, { user: 'u_1', country: 'US', plan: 'pro', version: '2.4' }), 'country-miss');
+});
+
+check('targeting: missing country is off, not on', () => {
+  assert.equal(evaluate(tflag, { user: 'u_1', plan: 'pro', version: '2.4' }), false);
+});
+
+check('targeting: wrong plan is off with plan-miss', () => {
+  assert.equal(reason(tflag, { user: 'u_1', country: 'EG', plan: 'free', version: '2.4' }), 'plan-miss');
+});
+
+check('targeting: version below minVersion is off with version-miss', () => {
+  assert.equal(reason(tflag, { user: 'u_1', country: 'EG', plan: 'pro', version: '1.9' }), 'version-miss');
+});
+
+check('targeting: version above maxVersion is off with version-miss', () => {
+  assert.equal(reason(tflag, { user: 'u_1', country: 'EG', plan: 'pro', version: '3.6' }), 'version-miss');
+});
+
+check('targeting: 1.10 is above 1.9 (numeric compare, not string)', () => {
+  assert.equal(evaluate({ key: 'v', state: 'on', targeting: { minVersion: '1.9' } }, { user: 'u', version: '1.10' }), true);
+  assert.equal(evaluate({ key: 'v', state: 'on', targeting: { minVersion: '1.10' } }, { user: 'u', version: '1.9' }), false);
+});
+
+check('targeting: a percent flag still targets first', () => {
+  const f = { key: 'geo-pct', state: 'percent', percent: 100, targeting: { countries: 'EG' } };
+  assert.equal(evaluate(f, { user: 'u_1', country: 'EG' }), true);
+  assert.equal(evaluate(f, { user: 'u_1', country: 'US' }), false);
+});
+
+check('targeting: a flag without targeting ignores the context', () => {
+  assert.equal(evaluate({ key: 'plain', state: 'on' }, { user: 'u_1', country: 'US' }), true);
+});
+
+check('targeting: a bare user id string still works', () => {
+  assert.equal(evaluate({ key: 'plain', state: 'on' }, 'u_1'), true);
+});
+
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed');
 if (fails.length) {
   console.log(fails.join('\n'));

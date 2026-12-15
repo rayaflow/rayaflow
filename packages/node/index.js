@@ -16,6 +16,9 @@ class Rayaflow {
     if (!opts.user) throw new Error('Rayaflow: user is required');
     this.host = String(opts.host).replace(/\/+$/, '');
     this.user = String(opts.user);
+    this.country = opts.country ? String(opts.country).toUpperCase() : '';
+    this.plan = opts.plan ? String(opts.plan) : '';
+    this.version = opts.version ? String(opts.version) : '';
     this.timeoutMs = opts.timeoutMs || DEFAULT_TIMEOUT_MS;
     this.cacheTtlMs = opts.cacheTtlMs === undefined ? DEFAULT_TTL_MS : opts.cacheTtlMs;
     this._flags = {};
@@ -51,7 +54,10 @@ class Rayaflow {
       this._state = 'cached';
       return this._flags;
     }
-    const url = this.host + '/api/flags?user=' + encodeURIComponent(this.user);
+    let url = this.host + '/api/flags?user=' + encodeURIComponent(this.user);
+    if (this.country) url += '&country=' + encodeURIComponent(this.country);
+    if (this.plan) url += '&plan=' + encodeURIComponent(this.plan);
+    if (this.version) url += '&version=' + encodeURIComponent(this.version);
     const controller = new AbortController();
     const timer = setTimeout(function () { controller.abort(); }, this.timeoutMs);
     try {

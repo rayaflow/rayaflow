@@ -18,6 +18,16 @@ const crypto = require('crypto');
 
 const engine = require('./engine.js');
 
+// Every targeting dimension a request can carry.
+function contextFrom(url, userId) {
+  return {
+    user: userId || '',
+    country: url.searchParams.get('country') || '',
+    plan: url.searchParams.get('plan') || '',
+    version: url.searchParams.get('version') || ''
+  };
+}
+
 const PORT = Number(process.env.PORT || 8787);
 const ROOT = __dirname;
 const DATA_FILE = process.env.RAYAFLOW_DATA || process.env.RAYA_DATA || path.join(ROOT, 'flags.json');
@@ -126,6 +136,26 @@ function readBody(req) {
   });
 }
 
+
+// Targeting is a gate: when the context does not match, the flag is off.
+function cleanTargeting(input) {
+  if (!input || typeof input !== 'object') return null;
+  const out = {};
+  const countries = Array.isArray(input.countries) ? input.countries : (input.countries ? String(input.countries).split(',') : null);
+  if (countries) {
+    const list = countries.map(function (c) { return String(c).trim().toUpperCase(); }).filter(Boolean).slice(0, 200);
+    if (list.length) out.countries = list;
+  }
+  const plans = Array.isArray(input.plans) ? input.plans : (input.plans ? String(input.plans).split(',') : null);
+  if (plans) {
+    const list = plans.map(function (p) { return String(p).trim(); }).filter(Boolean).slice(0, 50);
+    if (list.length) out.plans = list;
+  }
+  if (input.minVersion) out.minVersion = String(input.minVersion).trim().slice(0, 32);
+  if (input.maxVersion) out.maxVersion = String(input.maxVersion).trim().slice(0, 32);
+  return Object.keys(out).length ? out : null;
+}
+
 function clean(input, existing) {
   const flag = Object.assign({}, existing || {});
   if (typeof input.key === 'string') flag.key = input.key.trim();
@@ -136,6 +166,11 @@ function clean(input, existing) {
   if (input.users !== undefined) {
     const list = Array.isArray(input.users) ? input.users : String(input.users).split(/[\s,]+/);
     flag.users = list.map(function (u) { return String(u).trim(); }).filter(Boolean).slice(0, 5000);
+  }
+  if (input.targeting !== undefined) {
+    const targeting = cleanTargeting(input.targeting);
+    if (targeting) flag.targeting = targeting;
+    else delete flag.targeting;
   }
   if (!flag.name) flag.name = flag.key;
   if (!flag.state) flag.state = 'off';
@@ -148,6 +183,11 @@ function validate(flag) {
   if (!KEY_RE.test(flag.key || '')) return 'flag key must be 1 to 64 characters: letters, numbers, dot, dash or underscore';
   if (STATES.indexOf(flag.state) === -1) return 'state must be one of on, off, percent, list';
   if (flag.state === 'percent' && !(flag.percent >= 0 && flag.percent <= 100)) return 'percent must be 0 to 100';
+  if (flag.targeting) {
+    const version = /^[0-9]+(\.[0-9]+)*$/;
+    if (flag.targeting.minVersion && !version.test(flag.targeting.minVersion)) return 'minVersion must look like 1.2.3';
+    if (flag.targeting.maxVersion && !version.test(flag.targeting.maxVersion)) return 'maxVersion must look like 1.2.3';
+  }
   return null;
 }
 
@@ -163,6 +203,7 @@ function findFlag(key) {
 function configFlag(flag) {
   const out = { key: flag.key, state: flag.state };
   if (flag.state === 'percent') out.percent = flag.percent;
+  if (flag.targeting) out.targeting = flag.targeting;
   return out;
 }
 
@@ -246,6 +287,7 @@ async function handle(req, res) {
   // public: every flag for one user, cacheable
   if (url.pathname === '/api/flags' && req.method === 'GET') {
     const userId = url.searchParams.get('user') || '';
+    const ctx = contextFrom(url, userId);
     const etag = etagFor();
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, { ETag: etag, 'Cache-Control': 'public, max-age=15, must-revalidate' });
@@ -256,7 +298,7 @@ async function handle(req, res) {
       user: userId,
       version: db.version,
       updatedAt: db.updatedAt,
-      flags: engine.evaluateAll(db.flags, userId)
+      flags: engine.evaluateAll(db.flags, ctx)
     }, {
       ETag: etag,
       'Cache-Control': 'public, max-age=15, stale-while-revalidate=60'
@@ -268,6 +310,7 @@ async function handle(req, res) {
   if (url.pathname === '/api/evaluate' && req.method === 'GET') {
     const key = url.searchParams.get('key') || '';
     const userId = url.searchParams.get('user') || '';
+    const ctx = contextFrom(url, userId);
     const flag = findFlag(key);
     if (!flag) {
       send(res, 404, { error: 'unknown flag', key: key });
@@ -276,8 +319,8 @@ async function handle(req, res) {
     send(res, 200, {
       key: key,
       user: userId,
-      enabled: engine.evaluate(flag, userId),
-      reason: engine.reason(flag, userId),
+      enabled: engine.evaluate(flag, ctx),
+      reason: engine.reason(flag, ctx),
       version: db.version
     }, { 'Cache-Control': 'public, max-age=15, stale-while-revalidate=60' });
     return;

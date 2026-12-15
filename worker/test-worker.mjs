@@ -134,5 +134,25 @@ await check('hash matches the Node engine', async () => {
   assert.deepEqual(evaluateAll([{ key: 'a', state: 'on' }], 'u_1'), { a: true });
 });
 
+
+await check('targeting: the worker engine agrees with the shared engine', async () => {
+  const flag = { key: 'geo', state: 'on', targeting: { countries: 'EG', plans: 'pro', minVersion: '2.0' } };
+  const ctxs = [
+    { user: 'u_1', country: 'EG', plan: 'pro', version: '2.1' },
+    { user: 'u_1', country: 'US', plan: 'pro', version: '2.1' },
+    { user: 'u_1', country: 'EG', plan: 'free', version: '2.1' },
+    { user: 'u_1', country: 'EG', plan: 'pro', version: '1.0' }
+  ];
+  for (const ctx of ctxs) {
+    assert.equal(evaluateAll([flag], ctx)[flag.key], evaluate(flag, ctx));
+  }
+});
+
+await check('targeting: country-miss on the worker engine', async () => {
+  const flag = { key: 'geo', state: 'on', targeting: { countries: 'EG' } };
+  assert.equal(evaluateAll([flag], { user: 'u_1', country: 'US' })[flag.key], false);
+  assert.equal(evaluateAll([flag], { user: 'u_1', country: 'EG' })[flag.key], true);
+});
+
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed');
 if (fails.length) process.exit(1);

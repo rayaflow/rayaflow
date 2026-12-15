@@ -20,26 +20,79 @@ function bucket(key, userId) {
   return hash32(key + ':' + userId) % 100;
 }
 
-function evaluate(flag, userId) {
+function contextOf(input) {
+  if (input === null || input === undefined) return { user: '' };
+  if (typeof input === 'string') return { user: input };
+  return {
+    user: input.user ? String(input.user) : '',
+    country: input.country ? String(input.country).toUpperCase() : '',
+    plan: input.plan ? String(input.plan) : '',
+    version: input.version ? String(input.version) : ''
+  };
+}
+
+function compareVersion(a, b) {
+  const left = String(a || '0').split('.').map(function (n) { return parseInt(n, 10) || 0; });
+  const right = String(b || '0').split('.').map(function (n) { return parseInt(n, 10) || 0; });
+  const len = Math.max(left.length, right.length);
+  for (let i = 0; i < len; i++) {
+    const l = left[i] || 0;
+    const r = right[i] || 0;
+    if (l !== r) return l < r ? -1 : 1;
+  }
+  return 0;
+}
+
+function listOf(value) {
+  if (!value) return null;
+  const list = Array.isArray(value) ? value : String(value).split(',');
+  const out = list.map(function (item) { return String(item).trim(); }).filter(Boolean);
+  return out.length ? out : null;
+}
+
+function targetingMiss(flag, ctx) {
+  const t = flag && flag.targeting;
+  if (!t) return null;
+  const countries = listOf(t.countries);
+  if (countries) {
+    const hit = countries.some(function (c) { return c.toUpperCase() === (ctx.country || ''); });
+    if (!hit) return 'country-miss';
+  }
+  const plans = listOf(t.plans);
+  if (plans) {
+    const hit = plans.some(function (p) { return p === (ctx.plan || ''); });
+    if (!hit) return 'plan-miss';
+  }
+  if (t.minVersion && compareVersion(ctx.version, t.minVersion) < 0) return 'version-miss';
+  if (t.maxVersion && compareVersion(ctx.version, t.maxVersion) > 0) return 'version-miss';
+  return null;
+}
+
+function evaluate(flag, context) {
   if (!flag) return false;
+  const ctx = contextOf(context);
+  if (targetingMiss(flag, ctx)) return false;
   if (flag.state === 'on') return true;
   if (flag.state === 'off') return false;
-  if (!userId) return false;
-  if (flag.state === 'percent') return bucket(flag.key, userId) < (flag.percent || 0);
-  if (flag.state === 'list') return (flag.users || []).indexOf(userId) !== -1;
+  if (!ctx.user) return false;
+  if (flag.state === 'percent') return bucket(flag.key, ctx.user) < (flag.percent || 0);
+  if (flag.state === 'list') return (flag.users || []).indexOf(ctx.user) !== -1;
   return false;
 }
 
-function reason(flag, userId) {
+function reason(flag, context) {
   if (!flag) return 'unknown-flag';
+  const ctx = contextOf(context);
+  const miss = targetingMiss(flag, ctx);
+  if (miss) return miss;
   if (flag.state === 'on') return 'on-for-everyone';
   if (flag.state === 'off') return 'off-for-everyone';
-  if (!userId) return 'no-user-id';
+  if (!ctx.user) return 'no-user-id';
   if (flag.state === 'percent') {
-    return bucket(flag.key, userId) < (flag.percent || 0) ? 'in-rollout' : 'outside-rollout';
+    return bucket(flag.key, ctx.user) < (flag.percent || 0) ? 'in-rollout' : 'outside-rollout';
   }
   if (flag.state === 'list') {
-    return (flag.users || []).indexOf(userId) !== -1 ? 'named-user' : 'not-in-list';
+    return (flag.users || []).indexOf(ctx.user) !== -1 ? 'named-user' : 'not-in-list';
   }
   return 'unknown-state';
 }
@@ -80,6 +133,7 @@ async function writeConfig(env, config) {
 function configFlag(flag) {
   const out = { key: flag.key, state: flag.state };
   if (flag.state === 'percent') out.percent = flag.percent;
+  if (flag.targeting) out.targeting = flag.targeting;
   return out;
 }
 
@@ -94,6 +148,26 @@ function publicFlag(flag) {
   };
 }
 
+
+// Targeting is a gate: when the context does not match, the flag is off.
+function cleanTargeting(input) {
+  if (!input || typeof input !== 'object') return null;
+  const out = {};
+  const countries = Array.isArray(input.countries) ? input.countries : (input.countries ? String(input.countries).split(',') : null);
+  if (countries) {
+    const list = countries.map(function (c) { return String(c).trim().toUpperCase(); }).filter(Boolean).slice(0, 200);
+    if (list.length) out.countries = list;
+  }
+  const plans = Array.isArray(input.plans) ? input.plans : (input.plans ? String(input.plans).split(',') : null);
+  if (plans) {
+    const list = plans.map(function (p) { return String(p).trim(); }).filter(Boolean).slice(0, 50);
+    if (list.length) out.plans = list;
+  }
+  if (input.minVersion) out.minVersion = String(input.minVersion).trim().slice(0, 32);
+  if (input.maxVersion) out.maxVersion = String(input.maxVersion).trim().slice(0, 32);
+  return Object.keys(out).length ? out : null;
+}
+
 function clean(input, existing) {
   const flag = Object.assign({}, existing || {});
   if (typeof input.key === 'string') flag.key = input.key.trim();
@@ -104,6 +178,11 @@ function clean(input, existing) {
   if (input.users !== undefined) {
     const list = Array.isArray(input.users) ? input.users : String(input.users).split(/[\s,]+/);
     flag.users = list.map((one) => String(one).trim()).filter(Boolean).slice(0, 5000);
+  }
+  if (input.targeting !== undefined) {
+    const targeting = cleanTargeting(input.targeting);
+    if (targeting) flag.targeting = targeting;
+    else delete flag.targeting;
   }
   if (!flag.name) flag.name = flag.key;
   if (!flag.state) flag.state = 'off';
@@ -116,6 +195,11 @@ function validate(flag) {
   if (!KEY_RE.test(flag.key || '')) return 'flag key must be 1 to 64 characters: letters, numbers, dot, dash or underscore';
   if (STATES.indexOf(flag.state) === -1) return 'state must be one of on, off, percent, list';
   if (flag.state === 'percent' && !(flag.percent >= 0 && flag.percent <= 100)) return 'percent must be 0 to 100';
+  if (flag.targeting) {
+    const version = /^[0-9]+(\.[0-9]+)*$/;
+    if (flag.targeting.minVersion && !version.test(flag.targeting.minVersion)) return 'minVersion must look like 1.2.3';
+    if (flag.targeting.maxVersion && !version.test(flag.targeting.maxVersion)) return 'maxVersion must look like 1.2.3';
+  }
   return null;
 }
 
@@ -186,12 +270,18 @@ async function handle(request, env) {
   if (path === '/api/flags' && request.method === 'GET') {
     const config = await readConfig(env);
     const user = url.searchParams.get('user') || '';
+    const ctx = {
+      user: user,
+      country: url.searchParams.get('country') || '',
+      plan: url.searchParams.get('plan') || '',
+      version: url.searchParams.get('version') || ''
+    };
     const tag = etagOf(config.flags);
     if (request.headers.get('If-None-Match') === tag) {
       return new Response(null, { status: 304, headers: Object.assign({ ETag: tag, 'Cache-Control': 'public, max-age=15' }, CORS) });
     }
     const flags = {};
-    for (const flag of config.flags) flags[flag.key] = evaluate(flag, user);
+    for (const flag of config.flags) flags[flag.key] = evaluate(flag, ctx);
     return json({ user, version: config.version, updatedAt: config.updatedAt, flags }, 200, Object.assign({
       ETag: tag,
       'Cache-Control': 'public, max-age=15, stale-while-revalidate=60'
@@ -202,13 +292,19 @@ async function handle(request, env) {
     const config = await readConfig(env);
     const key = url.searchParams.get('key') || '';
     const user = url.searchParams.get('user') || '';
+    const ctx = {
+      user: user,
+      country: url.searchParams.get('country') || '',
+      plan: url.searchParams.get('plan') || '',
+      version: url.searchParams.get('version') || ''
+    };
     const flag = config.flags.find((one) => one.key === key);
     if (!flag) return json({ error: 'unknown flag', key }, 404, CORS);
     return json({
       key,
       user,
-      enabled: evaluate(flag, user),
-      reason: reason(flag, user),
+      enabled: evaluate(flag, ctx),
+      reason: reason(flag, ctx),
       version: config.version
     }, 200, Object.assign({ 'Cache-Control': 'public, max-age=15' }, CORS));
   }
