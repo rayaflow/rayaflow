@@ -40,16 +40,38 @@ const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 let db = { flags: [], version: 1, updatedAt: new Date().toISOString() };
 
 function load() {
+  let raw;
   try {
-    const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-    db = {
-      flags: Array.isArray(parsed.flags) ? parsed.flags : [],
-      version: Number(parsed.version) || 1,
-      updatedAt: parsed.updatedAt || new Date().toISOString()
-    };
+    raw = fs.readFileSync(DATA_FILE, 'utf8');
   } catch (err) {
+    if (err.code !== 'ENOENT') {
+      // Permissions, a directory where a file should be, a broken mount: do not
+      // pretend this is a first run and overwrite the store with an empty one.
+      console.error('Rayaflow: cannot read ' + DATA_FILE + ': ' + err.message);
+      process.exit(1);
+    }
     db = { flags: [], version: 1, updatedAt: new Date().toISOString() };
+    return;
   }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    // A corrupt store used to reset silently, and the next write then persisted
+    // the empty configuration over the real one. Fail loudly instead.
+    console.error('Rayaflow: ' + DATA_FILE + ' is not valid JSON: ' + err.message);
+    console.error('Fix or move the file, then start again. Nothing has been written.');
+    process.exit(1);
+  }
+  if (!parsed || !Array.isArray(parsed.flags)) {
+    console.error('Rayaflow: ' + DATA_FILE + ' has no flags array. Refusing to start.');
+    process.exit(1);
+  }
+  db = {
+    flags: parsed.flags,
+    version: Number(parsed.version) || 1,
+    updatedAt: parsed.updatedAt || new Date().toISOString()
+  };
 }
 
 // A change must always move updatedAt forward, even when two writes land in

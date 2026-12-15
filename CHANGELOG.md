@@ -48,3 +48,8 @@ First release. Small on purpose: one config, one storage location, three SDKs.
 - Workers KV propagation means a flag change can take 45 to 60 seconds to appear
   on the hosted Worker. The Node mode is immediate.
 - The hosted API is a demo deployment, not a service with a support promise.
+- Admin writes are read-modify-write. On the Worker that means two people editing at the
+  same moment can lose one of the two updates (KV has no compare-and-swap). Edit from one
+  tab, or run the Node mode if you need concurrent writes.
+- The flag list, including named users and targeting rules, is readable by anyone who asks
+  for `GET /api/config`. None of it is an access control.
