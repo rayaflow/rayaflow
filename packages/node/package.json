@@ -1,0 +1,12 @@
+{
+  "name": "rayaflow",
+  "version": "0.1.0",
+  "description": "Rayaflow feature flags for Node: one call, fails safe to a default value.",
+  "main": "index.js",
+  "exports": { ".": { "require": "./index.js", "import": "./index.mjs" } },
+  "type": "commonjs",
+  "files": ["index.js", "index.mjs", "README.md"],
+  "scripts": { "test": "node --test" },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}
