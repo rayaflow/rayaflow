@@ -308,6 +308,61 @@ if (!up) {
     assert.equal(appJs.indexOf("localStorage.setItem('rayaflow:token'"), -1);
   });
 
+  // ---- environments and the change log --------------------------------
+  const stg = await fetch(base + '/api/admin/flags?env=staging', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'stg-only', name: 'staging only', state: 'on' })
+  }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  check('a flag can be created in staging', () => {
+    assert.equal(stg.status, 201);
+  });
+
+  const prodFlags = await get('/api/flags?user=u_1');
+  const stgFlags = await get('/api/flags?user=u_1&env=staging');
+  check('staging flags do not leak into production', () => {
+    assert.equal(prodFlags.body.flags['stg-only'], undefined);
+    assert.equal(stgFlags.body.flags['stg-only'], true);
+    assert.equal(stgFlags.body.env, 'staging');
+  });
+
+  check('an unknown env falls back to production', async () => {
+    const odd = await get('/api/flags?user=u_1&env=qa');
+    assert.equal(odd.body.env, 'production');
+  });
+
+  const promoted = await fetch(base + '/api/admin/promote', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ from: 'staging', to: 'production', keys: ['stg-only'] })
+  }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  check('promote copies a staging flag into production', () => {
+    assert.equal(promoted.status, 200);
+    assert.deepEqual(promoted.body.promoted, ['stg-only']);
+  });
+
+  const afterPromote = await get('/api/flags?user=u_1');
+  check('the promoted flag is on in production', () => {
+    assert.equal(afterPromote.body.flags['stg-only'], true);
+  });
+
+  const changelog = await get('/api/admin/changelog', auth);
+  check('the change log records create and promote with the environment', () => {
+    assert.equal(changelog.status, 200);
+    const actions = changelog.body.entries.map((e) => e.action + ':' + e.env);
+    assert.ok(actions.indexOf('create:staging') !== -1, 'create in staging must be logged');
+    assert.ok(actions.indexOf('promote:production') !== -1, 'promote must be logged');
+  });
+
+  const stgLog = await get('/api/admin/changelog?env=staging', auth);
+  check('the change log can be filtered by environment', () => {
+    assert.ok(stgLog.body.entries.every((e) => e.env === 'staging'));
+    assert.ok(stgLog.body.entries.length >= 1);
+  });
+
+  const badPromote = await fetch(base + '/api/admin/promote', {
+    method: 'POST', headers: auth, body: JSON.stringify({ from: 'production', to: 'production' })
+  });
+  check('promoting an environment onto itself is refused', () => assert.equal(badPromote.status, 400));
+
   const del = await fetch(base + '/api/admin/flags/checkout-v2', { method: 'DELETE', headers: auth });
   check('delete removes the flag', () => assert.equal(del.status, 200));
 

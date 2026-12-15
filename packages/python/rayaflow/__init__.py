@@ -26,7 +26,7 @@ DEFAULT_TTL = 24 * 60 * 60
 
 class Rayaflow:
     def __init__(self, host, user, timeout=DEFAULT_TIMEOUT, cache_ttl=DEFAULT_TTL,
-                 country=None, plan=None, version=None):
+                 country=None, plan=None, version=None, env="production"):
         if not host:
             raise ValueError("Rayaflow: host is required")
         if not user:
@@ -36,6 +36,7 @@ class Rayaflow:
         self.country = str(country).upper() if country else ""
         self.plan = str(plan) if plan else ""
         self.version = str(version) if version else ""
+        self.env = str(env) if env else "production"
         self.timeout = timeout
         self.cache_ttl = cache_ttl
         self._flags = {}
@@ -56,6 +57,8 @@ class Rayaflow:
             query.append(("plan", self.plan))
         if self.version:
             query.append(("version", self.version))
+        if self.env and self.env != "production":
+            query.append(("env", self.env))
         url = "%s/api/flags?%s" % (self.host, urllib.parse.urlencode(query))
         request = urllib.request.Request(url, headers={
                 "Accept": "application/json",

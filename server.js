@@ -37,7 +37,42 @@ const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 // ------------------------------------------------------------------ storage
 
-let db = { flags: [], version: 1, updatedAt: new Date().toISOString() };
+const ENVS = ['production', 'staging'];
+const DEFAULT_ENV = 'production';
+const CHANGELOG_MAX = 200;
+
+function emptyEnvironments() {
+  const out = {};
+  for (const env of ENVS) out[env] = [];
+  return out;
+}
+
+let db = { environments: emptyEnvironments(), changelog: [], version: 1, updatedAt: new Date().toISOString() };
+
+function envFrom(url) {
+  const asked = (url.searchParams.get('env') || DEFAULT_ENV).toLowerCase();
+  return ENVS.indexOf(asked) === -1 ? DEFAULT_ENV : asked;
+}
+
+function flagsOf(env) {
+  const list = db.environments[env];
+  return Array.isArray(list) ? list : [];
+}
+
+// Append-only. Capped so the file cannot grow without bound; the oldest entries
+// fall off the front.
+function logWrite(action, env, key, before, after) {
+  if (!Array.isArray(db.changelog)) db.changelog = [];
+  db.changelog.push({
+    at: new Date().toISOString(),
+    env: env,
+    action: action,
+    key: key,
+    before: before === undefined ? null : before,
+    after: after === undefined ? null : after
+  });
+  while (db.changelog.length > CHANGELOG_MAX) db.changelog.shift();
+}
 
 
 // ---- public API protection -------------------------------------------------
@@ -95,7 +130,7 @@ function load() {
       console.error('Rayaflow: cannot read ' + DATA_FILE + ': ' + err.message);
       process.exit(1);
     }
-    db = { flags: [], version: 1, updatedAt: new Date().toISOString() };
+    db = { environments: emptyEnvironments(), changelog: [], version: 1, updatedAt: new Date().toISOString() };
     return;
   }
   let parsed;
@@ -108,12 +143,26 @@ function load() {
     console.error('Fix or move the file, then start again. Nothing has been written.');
     process.exit(1);
   }
-  if (!parsed || !Array.isArray(parsed.flags)) {
-    console.error('Rayaflow: ' + DATA_FILE + ' has no flags array. Refusing to start.');
+  if (!parsed || typeof parsed !== 'object') {
+    console.error('Rayaflow: ' + DATA_FILE + ' is not an object. Refusing to start.');
+    process.exit(1);
+  }
+  // v1 stores one flat flags array. Read it as the production environment so an
+  // existing file keeps working, and write the new shape on the next save.
+  const environments = emptyEnvironments();
+  if (parsed.environments && typeof parsed.environments === 'object') {
+    for (const env of ENVS) {
+      if (Array.isArray(parsed.environments[env])) environments[env] = parsed.environments[env];
+    }
+  } else if (Array.isArray(parsed.flags)) {
+    environments.production = parsed.flags;
+  } else {
+    console.error('Rayaflow: ' + DATA_FILE + ' has neither environments nor a flags array. Refusing to start.');
     process.exit(1);
   }
   db = {
-    flags: parsed.flags,
+    environments: environments,
+    changelog: Array.isArray(parsed.changelog) ? parsed.changelog : [],
     version: Number(parsed.version) || 1,
     updatedAt: parsed.updatedAt || new Date().toISOString()
   };
@@ -258,9 +307,10 @@ function validate(flag) {
   return null;
 }
 
-function findFlag(key) {
-  for (let i = 0; i < db.flags.length; i++) {
-    if (db.flags[i].key === key) return db.flags[i];
+function findFlag(env, key) {
+  const list = flagsOf(env);
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].key === key) return list[i];
   }
   return null;
 }
@@ -285,17 +335,18 @@ function publicFlag(flag) {
   };
 }
 
-function flagsPayload() {
+function flagsPayload(env) {
   return {
+    env: env,
     version: db.version,
     updatedAt: db.updatedAt,
-    flags: db.flags.map(publicFlag)
+    flags: flagsOf(env).map(publicFlag)
   };
 }
 
-function etagFor() {
+function etagFor(env) {
   return '"' + crypto.createHash('sha1')
-    .update(JSON.stringify(db.flags))
+    .update(env + ':' + JSON.stringify(flagsOf(env)))
     .digest('hex')
     .slice(0, 20) + '"';
 }
@@ -378,7 +429,8 @@ async function handle(req, res) {
       send(res, 400, { error: badContext });
       return;
     }
-    const etag = etagFor();
+    const env = envFrom(url);
+    const etag = etagFor(env);
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, { ETag: etag, 'Cache-Control': 'public, max-age=15, must-revalidate' });
       res.end();
@@ -386,9 +438,10 @@ async function handle(req, res) {
     }
     send(res, 200, {
       user: userId,
+      env: env,
       version: db.version,
       updatedAt: db.updatedAt,
-      flags: engine.evaluateAll(db.flags, ctx)
+      flags: engine.evaluateAll(flagsOf(env), ctx)
     }, {
       ETag: etag,
       'Cache-Control': 'public, max-age=15, stale-while-revalidate=60'
@@ -401,13 +454,15 @@ async function handle(req, res) {
     const key = url.searchParams.get('key') || '';
     const userId = url.searchParams.get('user') || '';
     const ctx = contextFrom(url, userId);
-    const flag = findFlag(key);
+    const env = envFrom(url);
+    const flag = findFlag(env, key);
     if (!flag) {
-      send(res, 404, { error: 'unknown flag', key: key });
+      send(res, 404, { error: 'unknown flag', key: key, env: env });
       return;
     }
     send(res, 200, {
       key: key,
+      env: env,
       user: userId,
       enabled: engine.evaluate(flag, ctx),
       reason: engine.reason(flag, ctx),
@@ -418,16 +473,20 @@ async function handle(req, res) {
 
   // public: the snapshot the SDK can evaluate offline
   if (url.pathname === '/api/config' && req.method === 'GET') {
+    const env = envFrom(url);
     send(res, 200, {
+      env: env,
       version: db.version,
       updatedAt: db.updatedAt,
-      flags: db.flags.map(configFlag)
+      flags: flagsOf(env).map(configFlag)
     }, { 'Cache-Control': 'public, max-age=15' });
     return;
   }
 
   if (url.pathname === '/api/health') {
-    send(res, 200, { ok: true, flags: db.flags.length, version: db.version });
+    const counts = {};
+    for (const env of ENVS) counts[env] = flagsOf(env).length;
+    send(res, 200, { ok: true, flags: counts[DEFAULT_ENV], byEnv: counts, version: db.version, environments: ENVS });
     return;
   }
 
@@ -438,8 +497,66 @@ async function handle(req, res) {
       return;
     }
 
+    const env = envFrom(url);
+
+    // append-only write history, newest first
+    if (url.pathname === '/api/admin/changelog' && req.method === 'GET') {
+      const want = url.searchParams.get('env');
+      const entries = (db.changelog || []).filter(function (entry) {
+        return !want || entry.env === want;
+      }).slice(-100).reverse();
+      send(res, 200, { env: want || null, entries: entries, total: (db.changelog || []).length });
+      return;
+    }
+
+    // copy flags from one environment to another
+    if (url.pathname === '/api/admin/promote' && req.method === 'POST') {
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (err) {
+        send(res, 400, { error: err.message });
+        return;
+      }
+      if (!isPlainObject(body)) {
+        send(res, 400, { error: 'body must be a JSON object' });
+        return;
+      }
+      const from = String(body.from || 'staging').toLowerCase();
+      const to = String(body.to || 'production').toLowerCase();
+      if (ENVS.indexOf(from) === -1 || ENVS.indexOf(to) === -1) {
+        send(res, 400, { error: 'from and to must be one of ' + ENVS.join(', ') });
+        return;
+      }
+      if (from === to) {
+        send(res, 400, { error: 'from and to are the same environment' });
+        return;
+      }
+      const only = Array.isArray(body.keys) && body.keys.length ? body.keys.map(String) : null;
+      const source = flagsOf(from).filter(function (f) { return !only || only.indexOf(f.key) !== -1; });
+      if (!source.length) {
+        send(res, 404, { error: 'nothing to promote', from: from });
+        return;
+      }
+      const target = flagsOf(to).slice();
+      const promoted = [];
+      for (const flag of source) {
+        const copy = clean(JSON.parse(JSON.stringify(flag)), { createdAt: flag.createdAt });
+        copy.updatedAt = new Date().toISOString();
+        const at = target.findIndex(function (f) { return f.key === copy.key; });
+        const before = at === -1 ? null : publicFlag(target[at]);
+        if (at === -1) target.push(copy); else target[at] = copy;
+        logWrite('promote', to, copy.key, before, publicFlag(copy));
+        promoted.push(copy.key);
+      }
+      db.environments[to] = target;
+      save();
+      send(res, 200, { from: from, to: to, promoted: promoted, version: db.version });
+      return;
+    }
+
     if (url.pathname === '/api/admin/flags' && req.method === 'GET') {
-      send(res, 200, flagsPayload());
+      send(res, 200, flagsPayload(env));
       return;
     }
 
@@ -461,11 +578,12 @@ async function handle(req, res) {
         send(res, 400, { error: problem });
         return;
       }
-      if (findFlag(flag.key)) {
+      if (findFlag(env, flag.key)) {
         send(res, 409, { error: 'a flag with that key already exists' });
         return;
       }
-      db.flags.push(flag);
+      flagsOf(env).push(flag);
+      logWrite('create', env, flag.key, null, publicFlag(flag));
       save();
       send(res, 201, { flag: publicFlag(flag), version: db.version });
       return;
@@ -473,7 +591,7 @@ async function handle(req, res) {
 
     if (parts.length === 4 && parts[3] && req.method === 'PATCH') {
       const key = decodeURIComponent(parts[3]);
-      const existing = findFlag(key);
+      const existing = findFlag(env, key);
       if (!existing) {
         send(res, 404, { error: 'unknown flag', key: key });
         return;
@@ -496,7 +614,9 @@ async function handle(req, res) {
         return;
       }
       next.updatedAt = new Date().toISOString();
-      db.flags = db.flags.map(function (f) { return f.key === key ? next : f; });
+      const before = publicFlag(existing);
+      db.environments[env] = flagsOf(env).map(function (f) { return f.key === key ? next : f; });
+      logWrite('update', env, key, before, publicFlag(next));
       save();
       send(res, 200, { flag: publicFlag(next), version: db.version });
       return;
@@ -504,11 +624,13 @@ async function handle(req, res) {
 
     if (parts.length === 4 && parts[3] && req.method === 'DELETE') {
       const key = decodeURIComponent(parts[3]);
-      if (!findFlag(key)) {
+      if (!findFlag(env, key)) {
         send(res, 404, { error: 'unknown flag', key: key });
         return;
       }
-      db.flags = db.flags.filter(function (f) { return f.key !== key; });
+      const before = publicFlag(findFlag(env, key));
+      db.environments[env] = flagsOf(env).filter(function (f) { return f.key !== key; });
+      logWrite('delete', env, key, before, null);
       save();
       send(res, 200, { deleted: key, version: db.version });
       return;

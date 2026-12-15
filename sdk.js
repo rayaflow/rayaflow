@@ -28,6 +28,7 @@
   var country = (data.country || '').toUpperCase();
   var plan = data.plan || '';
   var version = data.version || '';
+  var envName = data.env || 'production';
   var timeout = Number(data.timeout || 1500);
   var cacheKey = 'rayaflow:cache:' + userId;
 
@@ -159,6 +160,7 @@
       if (country) qs += '&country=' + encodeURIComponent(country);
       if (plan) qs += '&plan=' + encodeURIComponent(plan);
       if (version) qs += '&version=' + encodeURIComponent(version);
+      if (envName && envName !== 'production') qs += '&env=' + encodeURIComponent(envName);
       fetch(endpoint + '/api/flags' + qs, {
         headers: { Accept: 'application/json' },
         credentials: 'omit'

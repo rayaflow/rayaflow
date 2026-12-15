@@ -147,14 +147,67 @@ function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+const ENVS = ['production', 'staging'];
+const DEFAULT_ENV = 'production';
+const CHANGELOG_MAX = 200;
+
+function emptyEnvironments() {
+  const out = {};
+  for (const one of ENVS) out[one] = [];
+  return out;
+}
+
+function blankConfig() {
+  return { version: 0, updatedAt: new Date(0).toISOString(), environments: emptyEnvironments(), changelog: [] };
+}
+
+function envFrom(url) {
+  const asked = (url.searchParams.get('env') || DEFAULT_ENV).toLowerCase();
+  return ENVS.indexOf(asked) === -1 ? DEFAULT_ENV : asked;
+}
+
+function flagsOf(config, name) {
+  const list = config.environments && config.environments[name];
+  return Array.isArray(list) ? list : [];
+}
+
+function logWrite(config, action, name, key, before, after) {
+  if (!Array.isArray(config.changelog)) config.changelog = [];
+  config.changelog.push({
+    at: new Date().toISOString(),
+    env: name,
+    action: action,
+    key: key,
+    before: before === undefined ? null : before,
+    after: after === undefined ? null : after
+  });
+  while (config.changelog.length > CHANGELOG_MAX) config.changelog.shift();
+}
+
 async function readConfig(env) {
   const raw = await env.FLAGS.get(CONFIG_KEY);
-  if (!raw) return { version: 0, updatedAt: new Date(0).toISOString(), flags: [] };
+  if (!raw) return blankConfig();
   try {
     const parsed = JSON.parse(raw);
-    return { version: parsed.version || 0, updatedAt: parsed.updatedAt || '', flags: Array.isArray(parsed.flags) ? parsed.flags : [] };
+    const environments = emptyEnvironments();
+    if (parsed && parsed.environments && typeof parsed.environments === 'object') {
+      for (const one of ENVS) {
+        if (Array.isArray(parsed.environments[one])) environments[one] = parsed.environments[one];
+      }
+    } else if (parsed && Array.isArray(parsed.flags)) {
+      // v1 stored one flat array. Treat it as production.
+      environments.production = parsed.flags;
+    } else {
+      return blankConfig();
+    }
+    return {
+      version: parsed.version || 0,
+      updatedAt: parsed.updatedAt || '',
+      environments: environments,
+      changelog: Array.isArray(parsed.changelog) ? parsed.changelog : []
+    };
   } catch (err) {
-    return { version: 0, updatedAt: new Date(0).toISOString(), flags: [] };
+    return blankConfig();
   }
 }
 
@@ -171,7 +224,8 @@ async function writeConfig(env, config) {
   const next = {
     version: (config.version || 0) + 1,
     updatedAt: nextTimestamp(config.updatedAt),
-    flags: config.flags
+    environments: config.environments,
+    changelog: config.changelog || []
   };
   await env.FLAGS.put(CONFIG_KEY, JSON.stringify(next));
   return next;
@@ -321,7 +375,9 @@ async function handle(request, env) {
 
   if (path === '/api/health') {
     const config = await readConfig(env);
-    return json({ ok: true, flags: config.flags.length, version: config.version, runtime: 'worker' }, 200, CORS);
+    const counts = {};
+    for (const one of ENVS) counts[one] = flagsOf(config, one).length;
+    return json({ ok: true, flags: counts[DEFAULT_ENV], byEnv: counts, version: config.version, environments: ENVS, runtime: 'worker' }, 200, CORS);
   }
 
   if (path === '/api/flags' && request.method === 'GET') {
@@ -335,13 +391,15 @@ async function handle(request, env) {
     };
     const badContext = contextProblem(ctx);
     if (badContext) return json({ error: badContext }, 400, CORS);
-    const tag = etagOf(config.flags);
+    const stage = envFrom(url);
+    const flagsInEnv = flagsOf(config, stage);
+    const tag = etagOf(stage + ':' + JSON.stringify(flagsInEnv));
     if (request.headers.get('If-None-Match') === tag) {
       return new Response(null, { status: 304, headers: Object.assign({ ETag: tag, 'Cache-Control': 'public, max-age=15' }, CORS) });
     }
     const flags = {};
-    for (const flag of config.flags) flags[flag.key] = evaluate(flag, ctx);
-    return json({ user, version: config.version, updatedAt: config.updatedAt, flags }, 200, Object.assign({
+    for (const flag of flagsInEnv) flags[flag.key] = evaluate(flag, ctx);
+    return json({ user, env: stage, version: config.version, updatedAt: config.updatedAt, flags }, 200, Object.assign({
       ETag: tag,
       'Cache-Control': 'public, max-age=15, stale-while-revalidate=60'
     }, CORS));
@@ -359,7 +417,8 @@ async function handle(request, env) {
     };
     const badContext = contextProblem(ctx);
     if (badContext) return json({ error: badContext }, 400, CORS);
-    const flag = config.flags.find((one) => one.key === key);
+    const stage = envFrom(url);
+    const flag = flagsOf(config, stage).find((one) => one.key === key);
     if (!flag) return json({ error: 'unknown flag', key }, 404, CORS);
     return json({
       key,
@@ -372,18 +431,60 @@ async function handle(request, env) {
 
   if (path === '/api/config' && request.method === 'GET') {
     const config = await readConfig(env);
-    return json({ version: config.version, updatedAt: config.updatedAt, flags: config.flags.map(configFlag) }, 200, Object.assign({ 'Cache-Control': 'public, max-age=15' }, CORS));
+    const stage = envFrom(url);
+    return json({ env: stage, version: config.version, updatedAt: config.updatedAt, flags: flagsOf(config, stage).map(configFlag) }, 200, Object.assign({ 'Cache-Control': 'public, max-age=15' }, CORS));
   }
 
   if (path.startsWith('/api/admin')) {
     if (!(await authorized(request, env))) return json({ error: 'admin token required' }, 401, CORS);
 
     const config = await readConfig(env);
+    const stage = envFrom(url);
     const parts = path.split('/').filter(Boolean);
     const key = parts.length === 4 ? decodeURIComponent(parts[3]) : '';
 
+    if (path === '/api/admin/changelog' && request.method === 'GET') {
+      const want = url.searchParams.get('env');
+      const entries = (config.changelog || []).filter((entry) => !want || entry.env === want).slice(-100).reverse();
+      return json({ env: want || null, entries, total: (config.changelog || []).length }, 200, CORS);
+    }
+
+    if (path === '/api/admin/promote' && request.method === 'POST') {
+      let body;
+      try {
+        body = await request.json();
+      } catch (err) {
+        return json({ error: 'invalid JSON' }, 400, CORS);
+      }
+      if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, CORS);
+      const from = String(body.from || 'staging').toLowerCase();
+      const to = String(body.to || 'production').toLowerCase();
+      if (ENVS.indexOf(from) === -1 || ENVS.indexOf(to) === -1) {
+        return json({ error: 'from and to must be one of ' + ENVS.join(', ') }, 400, CORS);
+      }
+      if (from === to) return json({ error: 'from and to are the same environment' }, 400, CORS);
+      const only = Array.isArray(body.keys) && body.keys.length ? body.keys.map(String) : null;
+      const source = flagsOf(config, from).filter((one) => !only || only.indexOf(one.key) !== -1);
+      if (!source.length) return json({ error: 'nothing to promote', from }, 404, CORS);
+      const target = flagsOf(config, to).slice();
+      const promoted = [];
+      for (const flag of source) {
+        const copy = clean(JSON.parse(JSON.stringify(flag)), { createdAt: flag.createdAt });
+        copy.updatedAt = new Date().toISOString();
+        const at = target.findIndex((one) => one.key === copy.key);
+        const before = at === -1 ? null : publicFlag(target[at]);
+        if (at === -1) target.push(copy); else target[at] = copy;
+        logWrite(config, 'promote', to, copy.key, before, publicFlag(copy));
+        promoted.push(copy.key);
+      }
+      const environments = Object.assign({}, config.environments);
+      environments[to] = target;
+      const saved = await writeConfig(env, { environments, changelog: config.changelog, version: config.version, updatedAt: config.updatedAt });
+      return json({ from, to, promoted, version: saved.version }, 200, CORS);
+    }
+
     if (path === '/api/admin/flags' && request.method === 'GET') {
-      return json({ version: config.version, updatedAt: config.updatedAt, flags: config.flags.map(publicFlag) }, 200, CORS);
+      return json({ env: stage, version: config.version, updatedAt: config.updatedAt, flags: flagsOf(config, stage).map(publicFlag) }, 200, CORS);
     }
 
     if (path === '/api/admin/flags' && request.method === 'POST') {
@@ -397,13 +498,16 @@ async function handle(request, env) {
       const flag = clean(body, { createdAt: new Date().toISOString() });
       const problem = validate(flag);
       if (problem) return json({ error: problem }, 400, CORS);
-      if (config.flags.some((one) => one.key === flag.key)) return json({ error: 'a flag with that key already exists' }, 409, CORS);
-      const next = await writeConfig(env, { flags: config.flags.concat([flag]), version: config.version, updatedAt: config.updatedAt });
+      if (flagsOf(config, stage).some((one) => one.key === flag.key)) return json({ error: 'a flag with that key already exists' }, 409, CORS);
+      const environments = Object.assign({}, config.environments);
+      environments[stage] = flagsOf(config, stage).concat([flag]);
+      logWrite(config, 'create', stage, flag.key, null, publicFlag(flag));
+      const next = await writeConfig(env, { environments, changelog: config.changelog, version: config.version, updatedAt: config.updatedAt });
       return json({ flag: publicFlag(flag), version: next.version }, 201, CORS);
     }
 
     if (key && request.method === 'PATCH') {
-      const existing = config.flags.find((one) => one.key === key);
+      const existing = flagsOf(config, stage).find((one) => one.key === key);
       if (!existing) return json({ error: 'unknown flag', key }, 404, CORS);
       let body;
       try {
@@ -416,13 +520,20 @@ async function handle(request, env) {
       const problem = validate(next);
       if (problem) return json({ error: problem }, 400, CORS);
       next.updatedAt = new Date().toISOString();
-      const saved = await writeConfig(env, { flags: config.flags.map((one) => (one.key === key ? next : one)), version: config.version, updatedAt: config.updatedAt });
+      const environments = Object.assign({}, config.environments);
+      environments[stage] = flagsOf(config, stage).map((one) => (one.key === key ? next : one));
+      logWrite(config, 'update', stage, key, publicFlag(existing), publicFlag(next));
+      const saved = await writeConfig(env, { environments, changelog: config.changelog, version: config.version, updatedAt: config.updatedAt });
       return json({ flag: publicFlag(next), version: saved.version }, 200, CORS);
     }
 
     if (key && request.method === 'DELETE') {
-      if (!config.flags.some((one) => one.key === key)) return json({ error: 'unknown flag', key }, 404, CORS);
-      const saved = await writeConfig(env, { flags: config.flags.filter((one) => one.key !== key), version: config.version, updatedAt: config.updatedAt });
+      const doomed = flagsOf(config, stage).find((one) => one.key === key);
+      if (!doomed) return json({ error: 'unknown flag', key }, 404, CORS);
+      const environments = Object.assign({}, config.environments);
+      environments[stage] = flagsOf(config, stage).filter((one) => one.key !== key);
+      logWrite(config, 'delete', stage, key, publicFlag(doomed), null);
+      const saved = await writeConfig(env, { environments, changelog: config.changelog, version: config.version, updatedAt: config.updatedAt });
       return json({ deleted: key, version: saved.version }, 200, CORS);
     }
 

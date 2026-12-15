@@ -1,5 +1,32 @@
 # Changelog
 
+## v1.1.0 — 16 December 2026
+
+Environments and a change log.
+
+- **Environments.** A configuration now holds `production` and `staging`
+  separately. Every endpoint takes `?env=staging` (default `production`):
+  `GET /api/flags`, `GET /api/config`, `GET /api/evaluate`, and the admin
+  endpoints. A flag created in staging does not exist in production until you
+  promote it. An unknown `env` falls back to production rather than guessing.
+- **Promote.** `POST /api/admin/promote` with `{"from":"staging","to":"production"}`
+  copies every flag (or just `{"keys":["a","b"]}`) from one environment to the
+  other, overwriting by key. Same environment on both sides is refused with 400.
+- **Change log.** Every create, update, delete and promote appends an entry
+  (`at`, `env`, `action`, `key`, `before`, `after`) to an append-only list capped
+  at 200 entries. Read it at `GET /api/admin/changelog` (optionally `?env=`),
+  newest first, or in the dashboard panel.
+- **SDKs.** `env` is a first-class option: `data-env` on the script tag,
+  `env` in the Node and Python clients. It is only sent when it is not
+  production, so existing integrations keep their request shape.
+- **Dashboard.** Environment picker in the header, a promote button while you are
+  in staging, and a change-log panel.
+- **Migration.** A v1.0.x store with a flat `flags` array is read as the
+  production environment and rewritten in the new shape on the next save.
+
+Tests: 55 in `test.mjs`, 27 in `worker/test-worker.mjs`, 7 in the Node package,
+6 in the Python package.
+
 ## v1.0.1 — 16 December 2026
 
 Fixes from an external code and dashboard review. No new features.

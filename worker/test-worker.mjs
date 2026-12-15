@@ -198,5 +198,45 @@ await check('the dashboard never persists the admin token', async () => {
   assert.ok(src.indexOf("localStorage.setItem('rayaflow:token'") === -1, 'token must not be written to localStorage');
 });
 
+
+await check('a flag created in staging is invisible in production', async () => {
+  const made = await call('/api/admin/flags?env=staging', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'stg-only', name: 'staging only', state: 'on' })
+  });
+  assert.equal(made.status, 201);
+  const prod = await (await call('/api/flags?user=u_1')).json();
+  const stg = await (await call('/api/flags?user=u_1&env=staging')).json();
+  assert.equal(prod.flags['stg-only'], undefined);
+  assert.equal(stg.flags['stg-only'], true);
+  assert.equal(stg.env, 'staging');
+});
+
+await check('promote copies staging into production and logs it', async () => {
+  const res = await call('/api/admin/promote', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ from: 'staging', to: 'production', keys: ['stg-only'] })
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body.promoted, ['stg-only']);
+  const prod = await (await call('/api/flags?user=u_1')).json();
+  assert.equal(prod.flags['stg-only'], true);
+  const log = await (await call('/api/admin/changelog', { headers: auth })).json();
+  const actions = log.entries.map((e) => e.action + ':' + e.env);
+  assert.ok(actions.indexOf('create:staging') !== -1);
+  assert.ok(actions.indexOf('promote:production') !== -1);
+});
+
+await check('the change log is refused without the token', async () => {
+  const res = await call('/api/admin/changelog');
+  assert.equal(res.status, 401);
+});
+
+await check('an unknown env falls back to production', async () => {
+  const res = await (await call('/api/flags?user=u_1&env=qa')).json();
+  assert.equal(res.env, 'production');
+});
+
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed');
 if (fails.length) process.exit(1);

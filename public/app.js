@@ -6,6 +6,11 @@
   // that ever runs on this origin, and this token is full admin access.
   var token = '';
   var flags = [];
+  var envName = 'production';
+
+  function withEnv(path) {
+    return path + (path.indexOf('?') === -1 ? '?' : '&') + 'env=' + encodeURIComponent(envName);
+  }
 
   function status(text, kind) {
     var el = $('status');
@@ -117,7 +122,7 @@
       del.style.marginInlineStart = 'auto';
       del.addEventListener('click', function () {
         if (!confirm('تحذف ' + flag.key + '؟')) return;
-        api('/api/admin/flags/' + encodeURIComponent(flag.key), { method: 'DELETE' })
+        api(withEnv('/api/admin/flags/' + encodeURIComponent(flag.key)), { method: 'DELETE' })
           .then(load)
           .catch(function (err) { status('فشل الحذف: ' + err.message, 'bad'); });
       });
@@ -137,17 +142,22 @@
       status('محتاج مفتاح الإدارة', 'bad');
       return Promise.resolve();
     }
-    return api('/api/admin/flags').then(function (body) {
+    return api(withEnv('/api/admin/flags')).then(function (body) {
       flags = body.flags || [];
-      status('متصل · ' + flags.length + ' راية', 'ok');
+      status('متصل · ' + flags.length + ' راية في ' + envName, 'ok');
+      $('env-note').textContent = envName === 'staging'
+        ? 'أنت بتعدّل staging. production ما اتغيّرش لحد ما تنشر.'
+        : 'أنت بتعدّل production مباشرة.';
+      $('promote-row').hidden = envName !== 'staging';
       render();
+      return loadLog();
     }).catch(function (err) {
       status('الاتصال فشل: ' + err.message, 'bad');
     });
   }
 
   function patch(key, changes) {
-    api('/api/admin/flags/' + encodeURIComponent(key), {
+    api(withEnv('/api/admin/flags/' + encodeURIComponent(key)), {
       method: 'PATCH',
       body: JSON.stringify(changes)
     }).then(load).catch(function (err) {
@@ -172,7 +182,7 @@
       name: $('new-name').value.trim(),
       state: $('new-state').value
     };
-    api('/api/admin/flags', { method: 'POST', body: JSON.stringify(body) })
+    api(withEnv('/api/admin/flags'), { method: 'POST', body: JSON.stringify(body) })
       .then(function () {
         $('new-key').value = '';
         $('new-name').value = '';
@@ -230,7 +240,7 @@
     var host = $('test-out');
     host.textContent = 'بيسأل السيرفر…';
     Promise.all(flags.map(function (flag) {
-      return fetch('/api/evaluate?key=' + encodeURIComponent(flag.key) + '&user=' + encodeURIComponent(user))
+      return fetch('/api/evaluate?key=' + encodeURIComponent(flag.key) + '&user=' + encodeURIComponent(user) + '&env=' + encodeURIComponent(envName))
         .then(function (res) { return res.json(); })
         .then(function (body) {
           return { key: flag.key, enabled: !!body.enabled, reason: body.reason || body.error || '?', user: user };
@@ -239,6 +249,61 @@
           return { key: flag.key, enabled: false, reason: 'network', user: user };
         });
     })).then(function (rows) { renderTest(user, rows); });
+  });
+
+  function loadLog() {
+    return api('/api/admin/changelog?env=' + encodeURIComponent(envName)).then(function (body) {
+      var host = $('log');
+      host.textContent = '';
+      var entries = body.entries || [];
+      $('log-count').textContent = entries.length ? entries.length + ' من ' + body.total : 'فاضي';
+      if (!entries.length) {
+        var empty = document.createElement('li');
+        empty.className = 'log-empty';
+        empty.textContent = 'مفيش تغييرات مسجّلة في ' + envName + ' لسه.';
+        host.appendChild(empty);
+        return;
+      }
+      entries.forEach(function (entry) {
+        var li = document.createElement('li');
+        var when = document.createElement('span');
+        when.className = 'log-at';
+        when.textContent = (entry.at || '').replace('T', ' ').slice(0, 19);
+        var what = document.createElement('span');
+        what.className = 'log-what';
+        what.textContent = entry.action + ' · ' + entry.env + ' · ' + entry.key;
+        var delta = document.createElement('span');
+        delta.className = 'log-delta';
+        var before = entry.before ? entry.before.state : '—';
+        var after = entry.after ? entry.after.state : '—';
+        delta.textContent = before + ' → ' + after;
+        li.appendChild(when);
+        li.appendChild(what);
+        li.appendChild(delta);
+        host.appendChild(li);
+      });
+    }).catch(function (err) {
+      status('سجل التغييرات فشل: ' + err.message, 'bad');
+    });
+  }
+
+  $('env').addEventListener('change', function () {
+    envName = $('env').value;
+    load();
+  });
+
+  $('promote').addEventListener('click', function () {
+    $('promote-error').textContent = '';
+    if (!confirm('تنشر كل رايات staging على production؟')) return;
+    api('/api/admin/promote', {
+      method: 'POST',
+      body: JSON.stringify({ from: 'staging', to: 'production' })
+    }).then(function (body) {
+      $('promote-error').textContent = 'اتنشر: ' + (body.promoted || []).join(', ');
+      load();
+    }).catch(function (err) {
+      $('promote-error').textContent = 'النشر فشل: ' + err.message;
+    });
   });
 
   var sdkLine = '<script src="' + location.origin + '/sdk.js" data-user="USER_ID"><\/script>';

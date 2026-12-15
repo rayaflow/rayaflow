@@ -189,6 +189,28 @@ static HTML, CSS, JS and brand assets, deployed to Cloudflare Pages with
 `npx wrangler pages deploy . --project-name rayaflow-demo --branch main` from inside `site/`.
 No build step. See [`site/README.md`](site/README.md).
 
+## Environments and the change log
+
+A configuration holds two environments, `production` and `staging`. Every read
+and write takes `?env=staging`; without it you are on production.
+
+```bash
+curl 'https://your-host/api/flags?user=u_1&env=staging'
+curl -X POST https://your-host/api/admin/flags?env=staging \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"key":"new-checkout","state":"on"}'
+curl -X POST https://your-host/api/admin/promote \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"from":"staging","to":"production"}'
+curl https://your-host/api/admin/changelog -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+Promote copies by key and overwrites what is already there; pass
+`{"keys":["a","b"]}` to promote only some flags. Every create, update, delete and
+promote is appended to the change log (last 200 entries), which the dashboard
+shows under the flag list.
+
+
 ## Known limitation: concurrent admin writes
 
 Admin writes are read-modify-write: the server reads the whole configuration,

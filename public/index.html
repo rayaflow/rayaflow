@@ -9,6 +9,12 @@
 <body>
 <header class="bar">
   <div class="brand">Rayaflow <span class="ver">v1</span></div>
+  <label class="env-pick">البيئة
+    <select id="env">
+      <option value="production">production</option>
+      <option value="staging">staging</option>
+    </select>
+  </label>
   <div class="status" id="status">جارٍ الاتصال…</div>
 </header>
 
@@ -45,7 +51,21 @@
       <h2>الرايات</h2>
       <span class="count" id="count"></span>
     </div>
+    <p class="hint" id="env-note"></p>
     <div id="flags"></div>
+    <div class="row-between" id="promote-row" hidden>
+      <span class="hint">تنشر كل رايات staging على production.</span>
+      <button type="button" id="promote">انشر staging ← production</button>
+    </div>
+    <p class="error" id="promote-error"></p>
+  </section>
+
+  <section class="card">
+    <div class="row-between">
+      <h2>سجل التغييرات</h2>
+      <span class="count" id="log-count"></span>
+    </div>
+    <ul class="log" id="log"></ul>
   </section>
 
   <section class="card">
