@@ -74,7 +74,7 @@
           "name": "إيه الفرق بين راية مفتوحة/مقفولة وراية بنسبة مئوية؟",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "الراية المفتوحة بتظهر لكل المستخدمين، والمقفولة بتختفي عن الكل. الراية بنسبة مئوية بتظهر لنسبة منهم بس، والتوزيع بيتحسب بـhash32(مفتاح الراية + ':' + معرّف المستخدم) % 100، فالمستخدم بيفضل في نفس الخانة مهما حصل."
+            "text": "الراية المفتوحة بتظهر لكل المستخدمين، والمقفولة بتختفي عن الكل. الراية بنسبة مئوية بتظهر لنسبة منهم بس، والتوزيع بيتحسب بـhash32(مفتاح الراية + ':' + معرّف المستخدم) % 100، فالمستخدم بيفضل في نفس رقم التوزيع مهما حصل."
           }
         },
         {
@@ -111,7 +111,7 @@
 <header class="bar">
   <div class="wrap bar-in">
     <a class="brand" href="/" aria-label="Rayaflow"><img src="/rayaflow-lockup.svg" alt="Rayaflow" width="122" height="28"></a>
-    <div class="bar-note">بدون حساب · بدون كارت</div>
+    <div class="bar-note">التجربة من غير حساب · من غير كارت</div>
     <a class="ghost" href="https://files.instinct.com/ln2lx0l5acoy">الوثائق</a>
   </div>
 </header>
@@ -119,7 +119,7 @@
 <main>
   <section class="hero wrap">
     <p class="eyebrow">جرّبها دلوقتي، في الصفحة دي</p>
-    <h1>رايات ميزات (Feature Flags) تشتغل<br>من غير حساب ومن غير نشر</h1>
+    <h1>رايات الميزات (Feature Flags) تشتغل<br>من غير حساب ومن غير نشر</h1>
     <p class="lede">افتح أو اقفل ميزة لمستخدم معيّن من غير ما تنشر كود جديد. الصفحة اللي تحت شغالة بالـSDK الحقيقي، مش محاكاة: اقلب الراية وشوف النتيجة في نفس اللحظة.</p>
 
     <div class="tryit" id="tryit">
@@ -151,7 +151,7 @@
 
   <section class="wrap panel" id="calc">
     <h2>الراية بتتحسب إزاي</h2>
-    <p class="sub">غيّر معرّف المستخدم أو حالة الراية، والنتيجة بتتغير فورًا. الحساب بيحصل جوه المتصفح بنفس قاعدة الـSDK (FNV-1a على مفتاح الراية + المعرّف).</p>
+    <p class="sub">غيّر معرّف المستخدم أو حالة الراية، والنتيجة بتتغير فورًا. ده <b>محاكاة محلية جوه المتصفح</b> بنفس قاعدة الـSDK (FNV-1a على مفتاح الراية + المعرّف): بتغيّر الرايات هنا وبس، ومش بتعدّل إعدادات الـAPI الحقيقي. اللي بيكلّم السيرفر فعلًا هو القسم اللي تحت.</p>
     <div class="calc-grid">
       <div class="controls">
         <label class="field">
@@ -201,14 +201,14 @@
       <div class="result">
         <div class="result-head">النتيجة للمستخدم <code id="resultUser">u_1</code></div>
         <ul id="resultList" class="result-list"></ul>
-        <p class="hint">«الخانة» = <code>hash32(key + ':' + user) % 100</code>. نفس المعرّف بيرجع نفس الخانة كل مرة.</p>
+        <p class="hint">«رقم التوزيع» = <code>hash32(key + ':' + user) % 100</code>. الراية بتفتح لو رقم التوزيع أقل من النسبة: نسبة ٣٠٪ معناها إن ٠–٢٩ مفتوحة و٣٠–٩٩ مقفولة. التوزيع ثابت لكل مستخدم، ومش حصة مضمونة من كل ١٠٠ مستخدم.</p>
       </div>
     </div>
   </section>
 
   <section class="wrap panel" id="live">
     <h2>ودي مش محاكاة</h2>
-    <p class="sub">الصفحة بتنده الـAPI الحقيقي على Cloudflare، وبتعرض الرد زي ما رجع بالظبط.</p>
+    <p class="sub">ده طلب حقيقي للـAPI المنشور على Cloudflare، منفصل تمامًا عن الحاسبة اللي فوق: بيقرأ الإعداد الحالي وبيرجّع الرد زي ما رجع بالظبط.</p>
     <div class="live-row">
       <code>GET /api/flags?user=<b id="liveUser">u_1</b></code>
       <button type="button" id="refresh" class="ghost">حدّث</button>
@@ -218,7 +218,7 @@
   </section>
 
   <section class="wrap panel" id="quick">
-    <h2>سطر واحد في صفحتك</h2>
+    <h2>تثبيت الـSDK بسطر واحد</h2>
     <pre class="code" id="snippet">&lt;script src="https://your-host/sdk.js" data-user="USER_ID"&gt;&lt;/script&gt;
 &lt;script&gt;
   Rayaflow.ready().then(function () {
@@ -237,43 +237,47 @@
       <li>التخزين ملف JSON واحد على سيرفر واحد. لو وقع، الـSDK بيرجع لآخر رد محفوظ ٢٤ ساعة، وبعدها كل حاجة false.</li>
       <li>على Cloudflare، تغيير الراية ممكن ياخد لحد دقيقة لحد ما يظهر في الـAPI (انتشار Workers KV).</li>
       <li>في SDKs لـJavaScript وNode وPython. لسه مفيش بيئات منفصلة ولا سجل تغييرات — دي الخطوة الجاية.</li>
+      <li><code>GET /api/config</code> بيرجّع الإعداد كامل من غير مفتاح، وده مقصود. يعني متحطش فيه أسرار ولا بيانات حساسة، وقوايم الأسماء (named users) بتبقى مقروءة لأي حد بيقرأ الـAPI.</li>
     </ul>
   </section>
   <section class="wrap panel" id="what">
     <h2>رايات الميزات (Feature Flags) إيه هي بالظبط؟</h2>
     <div class="prose">
       <p>راية الميزة هي مفتاح في الكود بيسأل سؤال واحد: «المستخدم ده يشوف الميزة دي ولا لأ؟». بدل ما ترفع نسخة جديدة علشان تفتح زرار أو صفحة، بتغيّر قيمة الراية، والكود بيقرأها وقت التشغيل.</p>
-      <p>في الشغل اليومي بتستخدمها في أربع حالات: إطلاق تدريجي على مستخدمين قليلين قبل الكل، مفتاح إيقاف سريع (kill switch) لو ميزة عملت مشكلة في الإنتاج، تجربة على شريحة معيّنة بس، وتشغيل كود لسه مش جاهز من غير ما يظهر لحد.</p>
-      <p>وفيها فرق مهم عن متغيّر بيئة عادي (environment variable): متغيّر البيئة بيتغيّر بنشر جديد وبيكون واحد لكل السيرفر، أما الراية بتتغيّر وقت التشغيل وبتتحسب لكل مستخدم لوحده. عشان كده الراية مفيدة في الإطلاق التدريجي، ومتغيّر البيئة مفيد في إعدادات البنية نفسها.</p>
+      <p>في الشغل اليومي بتستخدمها في أربع حالات: إطلاق تدريجي على مستخدمين قليلين قبل الكل، مفتاح إيقاف سريع (kill switch) لو ميزة عملت مشكلة في الإنتاج، تجربة الميزة على نسبة من المستخدمين أو على قايمة أسماء محددة، وتشغيل كود لسه مش جاهز من غير ما يظهر لحد.</p>
+      <p>وفيها فرق مهم عن متغيّر بيئة عادي (environment variable): متغيّر البيئة جزء من إعدادات التشغيل، وبيتغيّر مع النشر أو مع إعدادات البنية، وبيكون واحد للسيرفر كله. الراية بتتغيّر وقت التشغيل وبتتحسب لكل مستخدم لوحده، من غير ما تنشر التطبيق من جديد. عشان كده الراية هي الأداة الصح للإطلاق التدريجي، ومتغيّر البيئة أنسب لإعدادات البنية نفسها.</p>
     </div>
   </section>
 
   <section class="wrap panel" id="switch">
     <h2>تشغيل وإيقاف الميزات من غير نشر</h2>
     <div class="prose">
-      <p>الدورة كلها تلات خطوات: بتغيّر الراية من لوحة التحكم، السيرفر بيحفظها في ملف JSON واحد، والـSDK في المتصفح أو السيرفر بيسأل الـAPI وبياخد القرار. مفيش نشر، ومفيش إعادة تشغيل.</p>
-      <p>الـSDK متعمّد إنه يفشل لصالحك: كل راية <code>false</code> لحد ما يوصل الرد، ولو الشبكة وقعت بيفضل على آخر رد محفوظ لمدة ٢٤ ساعة، وبعدها كل حاجة ترجع <code>false</code>. يعني أسوأ حالة إن ميزة تفضل مقفولة، مش إنها تتفتح لحد غلط.</p>
+      <p>الدورة كلها تلات خطوات: بتغيّر الراية من لوحة التحكم، السيرفر بيحفظها في ملف إعداد واحد (ملف JSON في نسخة Node، أو Workers KV في نسخة Cloudflare)، والـSDK في المتصفح أو السيرفر بيسأل الـAPI وبياخد القرار. بعد ما تركّب الـSDK وتنشر التطبيق أول مرة، تقدر تغيّر حالة الرايات من غير إعادة نشر ولا إعادة تشغيل.</p>
+      <p>الـSDK متعمّد إنه يفشل لصالحك: كل راية <code>false</code> لحد ما يوصل الرد، ولو الشبكة وقعت بيفضل على آخر رد محفوظ لمدة ٢٤ ساعة، وبعدها كل حاجة ترجع <code>false</code>. يعني أسوأ حالة إن ميزة تفضل مقفولة، مش إنها تتفتح لحد غلط. بس خد بالك من الناحية التانية: لو الشبكة وقعت والآخر رد محفوظ كان الراية مفتوحة، الراية بتفضل مفتوحة لحد ٢٤ ساعة. فده مش زرار طوارئ فوري لو العميل نفسه مش قادر يوصل للـAPI.</p>
     </div>
     <pre class="code">// المتصفح: سطر واحد
 &lt;script src="https://rayaflow.mokhaledd12.workers.dev/sdk.js" data-user="USER_ID"&gt;&lt;/script&gt;
 
-// Node
+// Node (CommonJS): الحزمة من الريبو، packages/node
 const Rayaflow = require('./packages/node');
 const rf = new Rayaflow({ endpoint: 'https://rayaflow.mokhaledd12.workers.dev', user: 'u_1' });
-if (await rf.isOn('new-checkout')) { /* ... */ }
+(async function () {
+  if (await rf.isOn('new-checkout')) { /* ... */ }
+})();
 
-// Python
+// Python: الحزمة من الريبو، packages/python (مفيش حزمة على PyPI لسه)
+// cp -r packages/python/rayaflow .
 from rayaflow import Rayaflow
 rf = Rayaflow(endpoint='https://rayaflow.mokhaledd12.workers.dev', user='u_1')
 if rf.is_on('new-checkout'):
     ...</pre>
-    <p class="hint">الـSDK بيبعت User-Agent بتاعه، لأن Cloudflare بيرفض الطلبات اللي جاية بـUA بتاع Python الافتراضي.</p>
+    <p class="hint">الـSDK بيبعت User-Agent بتاعه، لأن الـAPI بيرفض الطلبات اللي جاية بـUA بتاع urllib الافتراضي (بيرجع 403). لو بتستخدم عميل HTTP تاني، ابعت UA بتاعك.</p>
   </section>
 
   <section class="wrap panel" id="service">
     <h2>خدمة رايات ميزات على Cloudflare Workers</h2>
     <div class="prose">
-      <p>Rayaflow مش منصة كبيرة: Worker صغير بيقرأ ملف إعداد واحد من Workers KV، وبيقري الرايات ويحسبها في نفس الطلب. مفيش قاعدة بيانات، مفيش جدولة، ومفيش وكيل (agent) بيتصل بيك.</p>
+      <p>Rayaflow مش منصة كبيرة: Worker صغير بيقرأ ملف إعداد واحد من Workers KV، وبيقرأ الرايات ويحسبها في نفس الطلب. مفيش قاعدة بيانات، مفيش جدولة، ومفيش وكيل (agent) بيتصل بيك.</p>
       <p>لو مش عايز Cloudflare خالص، نفس الكود بيشتغل عندك على Node: <code>node server.js</code> بيقرأ ويكتب ملف JSON محلي، وبيقدّم <code>/sdk.js</code> بنفسه. الكود كله برخصة MIT على <a href="https://github.com/rayaflow/rayaflow">GitHub</a>، وتقدر تعدّله من غير إذن.</p>
       <p>الحد اللي لازم تعرفه: مفيش لسه سجل تغييرات (audit log) ولا بيئات منفصلة (staging/production)، وده شغل جاي. وفي نسخة Cloudflare، تغيير الراية بياخد من ٤٥ لـ٦٠ ثانية لحد ما ينتشر، لأن KV بتتزامن على مستوى الشبكة.</p>
     </div>
@@ -284,9 +288,9 @@ if rf.is_on('new-checkout'):
     <div class="prose">
       <p>Rayaflow is a feature flag service for developers who want to turn a feature on or off without shipping a deploy. It runs as a single Cloudflare Worker backed by Workers KV, or as one Node process reading a JSON file. The whole thing is MIT licensed and self-hostable.</p>
       <p>Flags come in four shapes: <strong>on</strong> for everyone, <strong>off</strong> for everyone, a <strong>percentage</strong> rollout, or a <strong>named list</strong> of users. Percentage bucketing is stable: a user's bucket is <code>hash32(flagKey + ':' + userId) % 100</code>, so the same user lands in the same bucket on every request, in the browser and on the server, without any state.</p>
-      <p>Clients are deliberately boring. The JavaScript SDK is one script tag; Node and Python clients wrap the same HTTP API. Every client fails safe: a flag reads <code>false</code> until an answer arrives, keeps the last good answer for 24 hours, and falls back to <code>false</code> after that. A broken network turns features off, never on.</p>
-      <p>The public API is two endpoints: <code>GET /api/flags?user=ID</code> returns the resolved flags for one user, and <code>GET /api/config</code> returns the raw configuration. Both are readable without an account, which is why this page can run a live demo in your browser instead of a mock.</p>
-      <p>What it does not do yet: no audit log, no separate staging and production environments, and no targeting by country, plan or app version on the hosted API (that code is in the repository, not deployed). Worker KV propagation means a flag change can take 45 to 60 seconds to appear everywhere. Those limits are stated here because you will hit them.</p>
+      <p>Clients are deliberately boring. The JavaScript SDK is one script tag; Node and Python clients wrap the same HTTP API. Every client fails safe: a flag reads <code>false</code> until an answer arrives, keeps the last good answer for 24 hours, and falls back to <code>false</code> after that. A broken network cannot turn a flag on. It can keep a flag on for up to 24 hours if the last cached answer said so, so treat this as a safe default, not an instant emergency kill switch.</p>
+      <p>The public API is two endpoints: <code>GET /api/flags?user=ID</code> returns the resolved flags for one user, and <code>GET /api/config</code> returns the raw configuration. Both are readable without an account, which is why this page can run a live demo in your browser instead of a mock. Because <code>/api/config</code> is public, the configuration must never hold secrets, credentials or sensitive user data, and named-user lists are readable by anyone who asks.</p>
+      <p>What it does not do yet: no audit log and no separate staging and production environments. Targeting by country, plan and app version exists in the source, but it is not part of the hosted API you are looking at. Worker KV propagation means a flag change can take 45 to 60 seconds to appear everywhere. Those limits are stated here because you will hit them.</p>
     </div>
   </section>
 

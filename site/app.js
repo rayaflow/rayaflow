@@ -77,7 +77,7 @@
       var why = document.createElement('span');
       why.className = 'hint';
       why.style.margin = '0';
-      why.textContent = f.state === 'percent' ? ('خانته ' + b + ' من 100') : '';
+      why.textContent = f.state === 'percent' ? ('رقم التوزيع ' + b + ' من 100') : '';
 
       var chip = document.createElement('span');
       chip.className = 'chip';
