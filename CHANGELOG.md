@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.2.2 — 16 December 2026
+
+Four fixes from the product audit. No new features.
+
+- **An unknown environment is now a 400.** `?env=qa` (or `?env=../../etc`) used
+  to fall back to production, so a typo in a client's configuration silently
+  served production flags. The response names the valid environments. Leaving
+  `env` out still means production.
+- **A percent outside 0-100 is refused.** `clean()` clamped 999 to 100, so the
+  typo was stored as a valid rollout and `validate()` never saw the original
+  number. The raw number is kept and anything that is not a finite 0-100 is a
+  400, in both runtimes.
+- **The Worker refuses an oversized admin body.** `request.json()` buffered
+  whatever arrived; a 200 KB POST was accepted while the Node server refused the
+  same request at 100 KB. The Worker now checks the declared length and the text
+  with the same 100 KB ceiling and answers 400 `body too large`.
+- **Every change-log entry carries an actor and an address.** The client may name
+  itself with `X-Rayaflow-Actor` (the dashboard sends `dashboard`); otherwise the
+  entry records the credential, `admin-token`. The address comes from the socket
+  on Node and from `CF-Connecting-IP` on the Worker. A claimed name is a claim,
+  not proof: real per-user identity needs accounts, which is the D1 migration.
+
+Tests: 74 in `test.mjs`, 34 in `worker/test-worker.mjs`, 7 in the Node package,
+6 in the Python package.
+
 ## v1.2.1 — 16 December 2026
 
 Fixes from a fresh external review of v1.2.0. No new features.
