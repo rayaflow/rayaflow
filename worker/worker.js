@@ -62,10 +62,19 @@ async function readConfig(env) {
   }
 }
 
+// A change must always move updatedAt forward, even when two writes land in
+// the same millisecond, so clients can trust it as a change marker.
+function nextTimestamp(previous) {
+  const now = Date.now();
+  const last = Date.parse(previous || '');
+  const stamp = Number.isFinite(last) && last >= now ? last + 1 : now;
+  return new Date(stamp).toISOString();
+}
+
 async function writeConfig(env, config) {
   const next = {
     version: (config.version || 0) + 1,
-    updatedAt: new Date().toISOString(),
+    updatedAt: nextTimestamp(config.updatedAt),
     flags: config.flags
   };
   await env.FLAGS.put(CONFIG_KEY, JSON.stringify(next));
@@ -236,7 +245,7 @@ async function handle(request, env) {
       const problem = validate(flag);
       if (problem) return json({ error: problem }, 400, CORS);
       if (config.flags.some((one) => one.key === flag.key)) return json({ error: 'a flag with that key already exists' }, 409, CORS);
-      const next = await writeConfig(env, { flags: config.flags.concat([flag]), version: config.version });
+      const next = await writeConfig(env, { flags: config.flags.concat([flag]), version: config.version, updatedAt: config.updatedAt });
       return json({ flag: publicFlag(flag), version: next.version }, 201, CORS);
     }
 
@@ -253,13 +262,13 @@ async function handle(request, env) {
       const problem = validate(next);
       if (problem) return json({ error: problem }, 400, CORS);
       next.updatedAt = new Date().toISOString();
-      const saved = await writeConfig(env, { flags: config.flags.map((one) => (one.key === key ? next : one)), version: config.version });
+      const saved = await writeConfig(env, { flags: config.flags.map((one) => (one.key === key ? next : one)), version: config.version, updatedAt: config.updatedAt });
       return json({ flag: publicFlag(next), version: saved.version }, 200, CORS);
     }
 
     if (key && request.method === 'DELETE') {
       if (!config.flags.some((one) => one.key === key)) return json({ error: 'unknown flag', key }, 404, CORS);
-      const saved = await writeConfig(env, { flags: config.flags.filter((one) => one.key !== key), version: config.version });
+      const saved = await writeConfig(env, { flags: config.flags.filter((one) => one.key !== key), version: config.version, updatedAt: config.updatedAt });
       return json({ deleted: key, version: saved.version }, 200, CORS);
     }
 
