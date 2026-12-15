@@ -7,6 +7,10 @@ Feature flags you run yourself: one file, no dependencies, no account, no bill.
 
 ---
 
+> **حالة النشر:** الـ`main` فيه إصلاح `updatedAt` (كوميتات `dbdcace`..`e0770a9`)، لكن نسخة العرض على https://rayaflow.mokhaledd12.workers.dev لسه شغالة على البيلد القديم، ومحتاجة `wrangler deploy` عشان تاخد الإصلاح.
+>
+> **Deploy status:** `main` contains the monotonic `updatedAt` fix (commits `dbdcace`..`e0770a9`). The demo worker at https://rayaflow.mokhaledd12.workers.dev still runs the pre-fix build; run `wrangler deploy` to pick it up.
+
 ## عربي
 
 ### تشغيل في ٣٠ ثانية
