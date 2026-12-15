@@ -240,9 +240,13 @@ await check('the change log is refused without the token', async () => {
   assert.equal(res.status, 401);
 });
 
-await check('an unknown env falls back to production', async () => {
-  const res = await (await call('/api/flags?user=u_1&env=qa')).json();
-  assert.equal(res.env, 'production');
+await check('an unknown env is a 400, never production data', async () => {
+  const res = await call('/api/flags?user=u_1&env=qa');
+  assert.equal(res.status, 400);
+  const body = await res.json();
+  assert.equal(body.error, 'unknown environment');
+  const none = await call('/api/flags?user=u_1');
+  assert.equal(none.status, 200);
 });
 
 

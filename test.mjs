@@ -331,9 +331,17 @@ if (!up) {
     assert.equal(stgFlags.body.env, 'staging');
   });
 
-  check('an unknown env falls back to production', async () => {
-    const odd = await get('/api/flags?user=u_1&env=qa');
-    assert.equal(odd.body.env, 'production');
+  const odd = await get('/api/flags?user=u_1&env=qa');
+  check('an unknown env is a 400, never production data', () => {
+    assert.equal(odd.status, 400);
+    assert.equal(odd.body.error, 'unknown environment');
+    assert.deepEqual(odd.body.allowed, ['production', 'staging']);
+  });
+
+  const noEnv = await get('/api/flags?user=u_1');
+  check('leaving env out still means production', () => {
+    assert.equal(noEnv.status, 200);
+    assert.equal(noEnv.body.env, 'production');
   });
 
   const promoted = await fetch(base + '/api/admin/promote', {

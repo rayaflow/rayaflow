@@ -49,9 +49,17 @@ function emptyEnvironments() {
 
 let db = { environments: emptyEnvironments(), changelog: [], version: 1, updatedAt: new Date().toISOString() };
 
+// null means the caller asked for an environment that does not exist. A typo
+// must never be answered with production flags.
 function envFrom(url) {
-  const asked = (url.searchParams.get('env') || DEFAULT_ENV).toLowerCase();
-  return ENVS.indexOf(asked) === -1 ? DEFAULT_ENV : asked;
+  const asked = url.searchParams.get('env');
+  if (asked === null || asked === '') return DEFAULT_ENV;
+  const wanted = asked.toLowerCase();
+  return ENVS.indexOf(wanted) === -1 ? null : wanted;
+}
+
+function unknownEnv(res) {
+  send(res, 400, { error: 'unknown environment', allowed: ENVS });
 }
 
 function flagsOf(env) {
@@ -481,6 +489,7 @@ async function handle(req, res) {
       return;
     }
     const env = envFrom(url);
+    if (!env) { unknownEnv(res); return; }
     const etag = etagFor(env, ctx);
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, { ETag: etag, 'Cache-Control': 'public, max-age=15, must-revalidate' });
@@ -506,6 +515,7 @@ async function handle(req, res) {
     const userId = url.searchParams.get('user') || '';
     const ctx = contextFrom(url, userId);
     const env = envFrom(url);
+    if (!env) { unknownEnv(res); return; }
     const flag = findFlag(env, key);
     if (!flag) {
       send(res, 404, { error: 'unknown flag', key: key, env: env });
@@ -525,6 +535,7 @@ async function handle(req, res) {
   // public: the snapshot the SDK can evaluate offline
   if (url.pathname === '/api/config' && req.method === 'GET') {
     const env = envFrom(url);
+    if (!env) { unknownEnv(res); return; }
     send(res, 200, {
       env: env,
       version: db.version,
@@ -549,6 +560,7 @@ async function handle(req, res) {
     }
 
     const env = envFrom(url);
+    if (!env) { unknownEnv(res); return; }
 
     // append-only write history, newest first
     if (url.pathname === '/api/admin/changelog' && req.method === 'GET') {

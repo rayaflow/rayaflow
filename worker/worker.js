@@ -206,9 +206,16 @@ function blankConfig() {
   return { version: 0, updatedAt: new Date(0).toISOString(), environments: emptyEnvironments(), changelog: [] };
 }
 
+// null means the caller asked for an environment that does not exist.
 function envFrom(url) {
-  const asked = (url.searchParams.get('env') || DEFAULT_ENV).toLowerCase();
-  return ENVS.indexOf(asked) === -1 ? DEFAULT_ENV : asked;
+  const asked = url.searchParams.get('env');
+  if (asked === null || asked === '') return DEFAULT_ENV;
+  const wanted = asked.toLowerCase();
+  return ENVS.indexOf(wanted) === -1 ? null : wanted;
+}
+
+function unknownEnvResponse() {
+  return json({ error: 'unknown environment', allowed: ENVS }, 400, CORS);
 }
 
 function flagsOf(config, name) {
@@ -451,6 +458,7 @@ async function handle(request, env) {
     const badContext = contextProblem(ctx);
     if (badContext) return json({ error: badContext }, 400, CORS);
     const stage = envFrom(url);
+    if (!stage) return unknownEnvResponse();
     const flagsInEnv = flagsOf(config, stage);
     const tag = etagOf(stage + ':' + [ctx.user, ctx.country, ctx.plan, ctx.version].join('|') + ':' + JSON.stringify(flagsInEnv));
     if (request.headers.get('If-None-Match') === tag) {
@@ -477,6 +485,7 @@ async function handle(request, env) {
     const badContext = contextProblem(ctx);
     if (badContext) return json({ error: badContext }, 400, CORS);
     const stage = envFrom(url);
+    if (!stage) return unknownEnvResponse();
     const flag = flagsOf(config, stage).find((one) => one.key === key);
     if (!flag) return json({ error: 'unknown flag', key }, 404, CORS);
     return json({
@@ -491,6 +500,7 @@ async function handle(request, env) {
   if (path === '/api/config' && request.method === 'GET') {
     const config = await readConfig(env);
     const stage = envFrom(url);
+    if (!stage) return unknownEnvResponse();
     return json({ env: stage, version: config.version, updatedAt: config.updatedAt, flags: flagsOf(config, stage).map(configFlag) }, 200, Object.assign({ 'Cache-Control': 'public, max-age=15' }, CORS));
   }
 
@@ -504,6 +514,7 @@ async function handle(request, env) {
     try {
     const config = await readConfig(env);
     const stage = envFrom(url);
+    if (!stage) return unknownEnvResponse();
     const parts = path.split('/').filter(Boolean);
     const key = parts.length === 4 ? decodeURIComponent(parts[3]) : '';
 
