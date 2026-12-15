@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rayaflow — رايات ميزات (Feature Flags) مفتوحة المصدر بـAPI وSDK</title>
+<meta name="description" content="خدمة رايات ميزات (feature flags) خفيفة على Cloudflare Workers: API وSDK لجافاسكريبت وNode وPython، مفتوحة المصدر MIT، وجرّبها في الصفحة من غير حساب.">
+<link rel="canonical" href="https://rayaflow-demo.pages.dev/">
+<meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Rayaflow">
+<meta property="og:locale" content="ar_EG">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="Rayaflow — رايات ميزات (Feature Flags) مفتوحة المصدر">
+<meta property="og:description" content="اقلب راية وشوف الصفحة بتتغير في نفس اللحظة. API وSDK لجافاسكريبت وNode وPython، استضافة عندك، MIT.">
+<meta property="og:url" content="https://rayaflow-demo.pages.dev/">
+<meta property="og:image" content="https://rayaflow-demo.pages.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rayaflow">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Rayaflow — open-source feature flags on Cloudflare Workers">
+<meta name="twitter:description" content="Feature flags with a one-line JS SDK, Node and Python clients, self-hostable under MIT. Try it on the page, no account.">
+<meta name="twitter:image" content="https://rayaflow-demo.pages.dev/og.png">
+<meta name="application-name" content="Rayaflow">
+<meta name="apple-mobile-web-app-title" content="Rayaflow">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "Rayaflow",
+      "applicationCategory": "DeveloperApplication",
+      "applicationSubCategory": "Feature flag service",
+      "operatingSystem": "Web, Cloudflare Workers, Node.js",
+      "url": "https://rayaflow-demo.pages.dev/",
+      "codeRepository": "https://github.com/rayaflow/rayaflow",
+      "license": "https://opensource.org/licenses/MIT",
+      "description": "Rayaflow is a small, open-source feature flag service: a Cloudflare Worker (or a Node process) backed by KV or a JSON file, an HTTP API, and JavaScript, Node and Python SDKs that fail safe to a default value.",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD",
+        "description": "Self-hosted, MIT licensed. No account required to try the hosted demo."
+      },
+      "featureList": [
+        "Boolean, percentage and named-user flags",
+        "One-line JavaScript SDK with safe defaults",
+        "Node and Python clients",
+        "Self-hostable on Cloudflare Workers or plain Node",
+        "MIT licensed source code"
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "هل محتاج حساب علشان أستخدم رايات الميزات؟",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "لأ. الصفحة دي بتشتغل بالـSDK الحقيقي من غير تسجيل ومن غير كارت، والـAPI العام بيقبل طلبات من غير مفتاح. الحساب مطلوب بس لو عايز تعدّل الرايات على نسختك."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "إيه الفرق بين راية مفتوحة/مقفولة وراية بنسبة مئوية؟",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "الراية المفتوحة بتظهر لكل المستخدمين، والمقفولة بتختفي عن الكل. الراية بنسبة مئوية بتظهر لنسبة منهم بس، والتوزيع بيتحسب بـhash32(مفتاح الراية + ':' + معرّف المستخدم) % 100، فالمستخدم بيفضل في نفس الخانة مهما حصل."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "التغيير بيظهر إمتى؟",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "على نسخة Cloudflare، تغيير الراية ممكن ياخد من ٤٥ لـ٦٠ ثانية لحد ما يظهر في الـAPI، لأن Workers KV بتنتشر على مستوى الشبكة. الـSDK بيسأل مرة عند التحميل وبيحتفظ بآخر رد ٢٤ ساعة."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "هل رايات الميزات دي مفتوحة المصدر؟",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "أيوه. الكود كله على GitHub برخصة MIT: السيرفر، الـSDK، والأدوات. تقدر تستضيفه على حسابك على Cloudflare أو تشغله محليًا بـnode server.js."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "هل راية الميزة بتشتغل كصلاحية أمان؟",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "لأ. الراية بتخفي أو تظهر جزء من الواجهة، ومش بتمنع وصول لحد. أي صلاحيات لازم تتفحص على السيرفر، لأن أي حد يقدر يعدّل جافاسكريبت في المتصفح."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<header class="bar">
+  <div class="wrap bar-in">
+    <a class="brand" href="/" aria-label="Rayaflow"><img src="/rayaflow-lockup.svg" alt="Rayaflow" width="122" height="28"></a>
+    <div class="bar-note">بدون حساب · بدون كارت</div>
+    <a class="ghost" href="https://files.instinct.com/ln2lx0l5acoy">الوثائق</a>
+  </div>
+</header>
+
+<main>
+  <section class="hero wrap">
+    <p class="eyebrow">جرّبها دلوقتي، في الصفحة دي</p>
+    <h1>رايات ميزات (Feature Flags) تشتغل<br>من غير حساب ومن غير نشر</h1>
+    <p class="lede">افتح أو اقفل ميزة لمستخدم معيّن من غير ما تنشر كود جديد. الصفحة اللي تحت شغالة بالـSDK الحقيقي، مش محاكاة: اقلب الراية وشوف النتيجة في نفس اللحظة.</p>
+
+    <div class="tryit" id="tryit">
+      <div class="tryit-row">
+        <div>
+          <div class="tryit-title">جرّب: <code>new-checkout</code></div>
+          <div class="tryit-sub">اقلبها وشوف زرار الدفع بيظهر ويختفي</div>
+        </div>
+        <button type="button" class="switch" id="flip" role="switch" aria-checked="true" aria-label="new-checkout">
+          <span class="knob"></span>
+        </button>
+      </div>
+      <div class="stage" id="stage">
+        <div class="stage-card">
+          <div class="stage-head">سلة الشراء · ٢ منتج</div>
+          <div class="stage-note">مثال توضيحي بس: دي مش عملية شراء حقيقية، ومفيش أي مبلغ بيتخصم من حد.</div>
+          <div class="stage-total">الإجمالي ٢٤٠ ج.م</div>
+          <button type="button" class="pay" id="pay">الدفع الجديد</button>
+          <p class="stage-fallback" id="stage-off">الزرار مخفي، لأن الراية <code>new-checkout</code> مقفولة. ده نفس اللي المستخدم بيشوفه.</p>
+        </div>
+        <div class="stage-side">
+          <div class="kv"><span>Rayaflow.isOn('new-checkout')</span><b id="isOnValue">true</b></div>
+          <div class="kv"><span>Rayaflow.status()</span><b id="sdkStatus">—</b></div>
+          <div class="kv"><span>المصدر</span><b id="sdkSource">SDK</b></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap panel" id="calc">
+    <h2>الراية بتتحسب إزاي</h2>
+    <p class="sub">غيّر معرّف المستخدم أو حالة الراية، والنتيجة بتتغير فورًا. الحساب بيحصل جوه المتصفح بنفس قاعدة الـSDK (FNV-1a على مفتاح الراية + المعرّف).</p>
+    <div class="calc-grid">
+      <div class="controls">
+        <label class="field">
+          <span>معرّف المستخدم</span>
+          <input id="user" value="u_1" autocomplete="off">
+        </label>
+        <div class="flag-editor" data-key="new-checkout">
+          <div class="fe-head"><code>new-checkout</code><span class="fe-out"></span></div>
+          <div class="seg" role="group">
+            <button type="button" data-state="on">مفتوحة</button>
+            <button type="button" data-state="off">مقفولة</button>
+            <button type="button" data-state="percent" class="active">نسبة</button>
+            <button type="button" data-state="list">قائمة</button>
+          </div>
+          <div class="fe-extra">
+            <label class="pct">النسبة <input type="range" min="0" max="100" value="30"><b>30%</b></label>
+            <input class="names" value="sara, omar" placeholder="أسماء، بينهم فاصلة" hidden>
+          </div>
+        </div>
+        <div class="flag-editor" data-key="dark-mode">
+          <div class="fe-head"><code>dark-mode</code><span class="fe-out"></span></div>
+          <div class="seg" role="group">
+            <button type="button" data-state="on" class="active">مفتوحة</button>
+            <button type="button" data-state="off">مقفولة</button>
+            <button type="button" data-state="percent">نسبة</button>
+            <button type="button" data-state="list">قائمة</button>
+          </div>
+          <div class="fe-extra">
+            <label class="pct" hidden>النسبة <input type="range" min="0" max="100" value="50"><b>50%</b></label>
+            <input class="names" value="sara" placeholder="أسماء، بينهم فاصلة" hidden>
+          </div>
+        </div>
+        <div class="flag-editor" data-key="beta-dashboard">
+          <div class="fe-head"><code>beta-dashboard</code><span class="fe-out"></span></div>
+          <div class="seg" role="group">
+            <button type="button" data-state="on">مفتوحة</button>
+            <button type="button" data-state="off">مقفولة</button>
+            <button type="button" data-state="percent">نسبة</button>
+            <button type="button" data-state="list" class="active">قائمة</button>
+          </div>
+          <div class="fe-extra">
+            <label class="pct" hidden>النسبة <input type="range" min="0" max="100" value="50"><b>50%</b></label>
+            <input class="names" value="sara, omar">
+          </div>
+        </div>
+      </div>
+      <div class="result">
+        <div class="result-head">النتيجة للمستخدم <code id="resultUser">u_1</code></div>
+        <ul id="resultList" class="result-list"></ul>
+        <p class="hint">«الخانة» = <code>hash32(key + ':' + user) % 100</code>. نفس المعرّف بيرجع نفس الخانة كل مرة.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap panel" id="live">
+    <h2>ودي مش محاكاة</h2>
+    <p class="sub">الصفحة بتنده الـAPI الحقيقي على Cloudflare، وبتعرض الرد زي ما رجع بالظبط.</p>
+    <div class="live-row">
+      <code>GET /api/flags?user=<b id="liveUser">u_1</b></code>
+      <button type="button" id="refresh" class="ghost">حدّث</button>
+      <span class="lat" id="lat">—</span>
+    </div>
+    <pre id="liveJson" class="live-json">بيحمّل…</pre>
+  </section>
+
+  <section class="wrap panel" id="quick">
+    <h2>سطر واحد في صفحتك</h2>
+    <pre class="code" id="snippet">&lt;script src="https://your-host/sdk.js" data-user="USER_ID"&gt;&lt;/script&gt;
+&lt;script&gt;
+  Rayaflow.ready().then(function () {
+    if (Rayaflow.isOn('new-checkout')) { /* الميزة مفتوحة */ }
+  });
+&lt;/script&gt;</pre>
+    <button type="button" class="ghost" id="copy">انسخ</button>
+    <p class="hint">السيرفر بيقدّم <code>/sdk.js</code> بنفسه. شغّل <code>node server.js</code> أو انشر على Cloudflare، وبدّل <code>your-host</code> بعنوانك.</p>
+  </section>
+
+  <section class="wrap panel" id="limits">
+    <h2>قبل ما تعتمد عليها</h2>
+    <ul class="limits">
+      <li>مفتوحة المصدر (MIT) وقابلة للاستضافة عندك: <a href="https://github.com/rayaflow/rayaflow">github.com/rayaflow/rayaflow</a>.</li>
+      <li>الراية مش آلية صلاحيات: بتخفي أو تظهر حاجة، مش بتمنع وصول. الصلاحيات تتفحص على السيرفر.</li>
+      <li>التخزين ملف JSON واحد على سيرفر واحد. لو وقع، الـSDK بيرجع لآخر رد محفوظ ٢٤ ساعة، وبعدها كل حاجة false.</li>
+      <li>على Cloudflare، تغيير الراية ممكن ياخد لحد دقيقة لحد ما يظهر في الـAPI (انتشار Workers KV).</li>
+      <li>في SDKs لـJavaScript وNode وPython. لسه مفيش بيئات منفصلة ولا سجل تغييرات — دي الخطوة الجاية.</li>
+    </ul>
+  </section>
+  <section class="wrap panel" id="what">
+    <h2>رايات الميزات (Feature Flags) إيه هي بالظبط؟</h2>
+    <div class="prose">
+      <p>راية الميزة هي مفتاح في الكود بيسأل سؤال واحد: «المستخدم ده يشوف الميزة دي ولا لأ؟». بدل ما ترفع نسخة جديدة علشان تفتح زرار أو صفحة، بتغيّر قيمة الراية، والكود بيقرأها وقت التشغيل.</p>
+      <p>في الشغل اليومي بتستخدمها في أربع حالات: إطلاق تدريجي على مستخدمين قليلين قبل الكل، مفتاح إيقاف سريع (kill switch) لو ميزة عملت مشكلة في الإنتاج، تجربة على شريحة معيّنة بس، وتشغيل كود لسه مش جاهز من غير ما يظهر لحد.</p>
+      <p>وفيها فرق مهم عن متغيّر بيئة عادي (environment variable): متغيّر البيئة بيتغيّر بنشر جديد وبيكون واحد لكل السيرفر، أما الراية بتتغيّر وقت التشغيل وبتتحسب لكل مستخدم لوحده. عشان كده الراية مفيدة في الإطلاق التدريجي، ومتغيّر البيئة مفيد في إعدادات البنية نفسها.</p>
+    </div>
+  </section>
+
+  <section class="wrap panel" id="switch">
+    <h2>تشغيل وإيقاف الميزات من غير نشر</h2>
+    <div class="prose">
+      <p>الدورة كلها تلات خطوات: بتغيّر الراية من لوحة التحكم، السيرفر بيحفظها في ملف JSON واحد، والـSDK في المتصفح أو السيرفر بيسأل الـAPI وبياخد القرار. مفيش نشر، ومفيش إعادة تشغيل.</p>
+      <p>الـSDK متعمّد إنه يفشل لصالحك: كل راية <code>false</code> لحد ما يوصل الرد، ولو الشبكة وقعت بيفضل على آخر رد محفوظ لمدة ٢٤ ساعة، وبعدها كل حاجة ترجع <code>false</code>. يعني أسوأ حالة إن ميزة تفضل مقفولة، مش إنها تتفتح لحد غلط.</p>
+    </div>
+    <pre class="code">// المتصفح: سطر واحد
+&lt;script src="https://rayaflow.mokhaledd12.workers.dev/sdk.js" data-user="USER_ID"&gt;&lt;/script&gt;
+
+// Node
+const Rayaflow = require('./packages/node');
+const rf = new Rayaflow({ endpoint: 'https://rayaflow.mokhaledd12.workers.dev', user: 'u_1' });
+if (await rf.isOn('new-checkout')) { /* ... */ }
+
+// Python
+from rayaflow import Rayaflow
+rf = Rayaflow(endpoint='https://rayaflow.mokhaledd12.workers.dev', user='u_1')
+if rf.is_on('new-checkout'):
+    ...</pre>
+    <p class="hint">الـSDK بيبعت User-Agent بتاعه، لأن Cloudflare بيرفض الطلبات اللي جاية بـUA بتاع Python الافتراضي.</p>
+  </section>
+
+  <section class="wrap panel" id="service">
+    <h2>خدمة رايات ميزات على Cloudflare Workers</h2>
+    <div class="prose">
+      <p>Rayaflow مش منصة كبيرة: Worker صغير بيقرأ ملف إعداد واحد من Workers KV، وبيقري الرايات ويحسبها في نفس الطلب. مفيش قاعدة بيانات، مفيش جدولة، ومفيش وكيل (agent) بيتصل بيك.</p>
+      <p>لو مش عايز Cloudflare خالص، نفس الكود بيشتغل عندك على Node: <code>node server.js</code> بيقرأ ويكتب ملف JSON محلي، وبيقدّم <code>/sdk.js</code> بنفسه. الكود كله برخصة MIT على <a href="https://github.com/rayaflow/rayaflow">GitHub</a>، وتقدر تعدّله من غير إذن.</p>
+      <p>الحد اللي لازم تعرفه: مفيش لسه سجل تغييرات (audit log) ولا بيئات منفصلة (staging/production)، وده شغل جاي. وفي نسخة Cloudflare، تغيير الراية بياخد من ٤٥ لـ٦٠ ثانية لحد ما ينتشر، لأن KV بتتزامن على مستوى الشبكة.</p>
+    </div>
+  </section>
+
+  <section class="wrap panel" id="en" lang="en" dir="ltr">
+    <h2>Rayaflow in English: a small, open-source feature flag service</h2>
+    <div class="prose">
+      <p>Rayaflow is a feature flag service for developers who want to turn a feature on or off without shipping a deploy. It runs as a single Cloudflare Worker backed by Workers KV, or as one Node process reading a JSON file. The whole thing is MIT licensed and self-hostable.</p>
+      <p>Flags come in four shapes: <strong>on</strong> for everyone, <strong>off</strong> for everyone, a <strong>percentage</strong> rollout, or a <strong>named list</strong> of users. Percentage bucketing is stable: a user's bucket is <code>hash32(flagKey + ':' + userId) % 100</code>, so the same user lands in the same bucket on every request, in the browser and on the server, without any state.</p>
+      <p>Clients are deliberately boring. The JavaScript SDK is one script tag; Node and Python clients wrap the same HTTP API. Every client fails safe: a flag reads <code>false</code> until an answer arrives, keeps the last good answer for 24 hours, and falls back to <code>false</code> after that. A broken network turns features off, never on.</p>
+      <p>The public API is two endpoints: <code>GET /api/flags?user=ID</code> returns the resolved flags for one user, and <code>GET /api/config</code> returns the raw configuration. Both are readable without an account, which is why this page can run a live demo in your browser instead of a mock.</p>
+      <p>What it does not do yet: no audit log, no separate staging and production environments, and no targeting by country, plan or app version on the hosted API (that code is in the repository, not deployed). Worker KV propagation means a flag change can take 45 to 60 seconds to appear everywhere. Those limits are stated here because you will hit them.</p>
+    </div>
+  </section>
+
+  <section class="wrap panel" id="faq">
+    <h2>أسئلة بتتكرر</h2>
+    <div class="faq">
+      <details open>
+        <summary>هل محتاج حساب علشان أستخدم رايات الميزات؟</summary>
+        <p>لأ. الصفحة دي بتشتغل بالـSDK الحقيقي من غير تسجيل ومن غير كارت، والـAPI العام بيقبل طلبات من غير مفتاح. الحساب مطلوب بس لو عايز تعدّل الرايات على نسختك.</p>
+      </details>
+      <details>
+        <summary>إيه الفرق بين راية مفتوحة/مقفولة وراية بنسبة مئوية؟</summary>
+        <p>الراية المفتوحة بتظهر لكل المستخدمين، والمقفولة بتختفي عن الكل. الراية بنسبة مئوية بتظهر لنسبة منهم بس، والتوزيع بيتحسب بـ<code>hash32(مفتاح الراية + ':' + معرّف المستخدم) % 100</code>، فالمستخدم بيفضل في نفس الخانة مهما حصل.</p>
+      </details>
+      <details>
+        <summary>التغيير بيظهر إمتى؟</summary>
+        <p>على نسخة Cloudflare، تغيير الراية ممكن ياخد من ٤٥ لـ٦٠ ثانية لحد ما يظهر في الـAPI، لأن Workers KV بتنتشر على مستوى الشبكة. الـSDK بيسأل مرة عند التحميل وبيحتفظ بآخر رد ٢٤ ساعة.</p>
+      </details>
+      <details>
+        <summary>هل رايات الميزات دي مفتوحة المصدر؟</summary>
+        <p>أيوه. الكود كله على <a href="https://github.com/rayaflow/rayaflow">GitHub</a> برخصة MIT: السيرفر، الـSDK، والأدوات. تقدر تستضيفه على حسابك على Cloudflare أو تشغله محليًا بـ<code>node server.js</code>.</p>
+      </details>
+      <details>
+        <summary>هل راية الميزة بتشتغل كصلاحية أمان؟</summary>
+        <p>لأ. الراية بتخفي أو تظهر جزء من الواجهة، ومش بتمنع وصول لحد. أي صلاحيات لازم تتفحص على السيرفر، لأن أي حد يقدر يعدّل جافاسكريبت في المتصفح.</p>
+      </details>
+    </div>
+  </section>
+
+</main>
+
+<footer class="wrap foot">
+  <span>Rayaflow · مبني في ديسمبر ٢٠٢٦ · <a href="https://files.instinct.com/ln2lx0l5acoy">الوثائق الكاملة</a> · <a href="https://github.com/rayaflow/rayaflow">الكود على GitHub</a> · <a href="/sitemap.xml">خريطة الموقع</a></span>
+</footer>
+
+<script id="demo-flags" type="application/json">{"flags":[{"key":"new-checkout","state":"percent","percent":30},{"key":"dark-mode","state":"on"},{"key":"beta-dashboard","state":"list","users":["sara","omar"]}]}</script>
+<script src="https://rayaflow.mokhaledd12.workers.dev/sdk.js" data-snapshot="demo-flags" data-user="u_1"></script>
+<script src="app.js"></script>
+</body>
+</html>

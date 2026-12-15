@@ -182,6 +182,13 @@ One JSON file, one server. No audit log, no separate environments or approvals, 
 experiment analytics, no uptime guarantee, no multi-region, one language SDK, no support
 team. The code is short enough to read and fix yourself, which is the point.
 
+## Live site and demo
+
+The landing page and the live demo at <https://rayaflow-demo.pages.dev> are in [`site/`](site/):
+static HTML, CSS, JS and brand assets, deployed to Cloudflare Pages with
+`npx wrangler pages deploy . --project-name rayaflow-demo --branch main` from inside `site/`.
+No build step. See [`site/README.md`](site/README.md).
+
 ## License
 
 MIT. See `LICENSE`.
