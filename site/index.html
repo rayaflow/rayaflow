@@ -74,7 +74,7 @@
           "name": "إيه الفرق بين راية مفتوحة/مقفولة وراية بنسبة مئوية؟",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "الراية المفتوحة بتظهر لكل المستخدمين، والمقفولة بتختفي عن الكل. الراية بنسبة مئوية بتظهر لنسبة منهم بس، والتوزيع بيتحسب بـhash32(مفتاح الراية + ':' + معرّف المستخدم) % 100، فالمستخدم بيفضل في نفس رقم التوزيع مهما حصل."
+            "text": "الراية المفتوحة بتظهر لكل المستخدمين، والمقفولة بتختفي عن الكل. الراية بنسبة مئوية بتظهر لنسبة منهم بس، والتوزيع بيتحسب بـhash32(مفتاح الراية + ':' + معرّف المستخدم) % 100، فالمستخدم بيفضل في نفس رقم التوزيع مهما حصل. وقايمة الأسماء بتتقارن من غير حساسية لحالة الحروف، يعني Sara@Example.com بتطابق sara@example.com، لأن كيبورد الموبايل بيكبّر أول حرف. النسبة لأ، بتفضل حساسة لحالة الحروف عشان المستخدم ما يتنقلش من خانته."
           }
         },
         {
@@ -290,7 +290,7 @@ if rf.is_on('new-checkout'):
     <h2>Rayaflow in English: a small, open-source feature flag service</h2>
     <div class="prose">
       <p>Rayaflow is a feature flag service for developers who want to turn a feature on or off without shipping a deploy. It runs as a single Cloudflare Worker backed by Workers KV, or as one Node process reading a JSON file. The whole thing is MIT licensed and self-hostable.</p>
-      <p>Flags come in four shapes: <strong>on</strong> for everyone, <strong>off</strong> for everyone, a <strong>percentage</strong> rollout, or a <strong>named list</strong> of users. Percentage bucketing is stable: a user's bucket is <code>hash32(flagKey + ':' + userId) % 100</code>, so the same user lands in the same bucket on every request, in the browser and on the server, without any state.</p>
+      <p>Flags come in four shapes: <strong>on</strong> for everyone, <strong>off</strong> for everyone, a <strong>percentage</strong> rollout, or a <strong>named list</strong> of users. Percentage bucketing is stable: a user's bucket is <code>hash32(flagKey + ':' + userId) % 100</code>, so the same user lands in the same bucket on every request, in the browser and on the server, without any state. Named-list membership ignores case, so an address that arrives capitalised from a phone keyboard still matches <code>sara@example.com</code>; percentage bucketing stays case-sensitive so a user never moves bucket.</p>
       <p>Clients are deliberately boring. The JavaScript SDK is one script tag; Node and Python clients wrap the same HTTP API. Every client fails safe: a flag reads <code>false</code> until an answer arrives, keeps the last good answer for 24 hours, and falls back to <code>false</code> after that. A broken network cannot turn a flag on. It can keep a flag on for up to 24 hours if the last cached answer said so, so treat this as a safe default, not an instant emergency kill switch.</p>
       <p>The public API is two endpoints: <code>GET /api/flags?user=ID</code> returns the resolved flags for one user, and <code>GET /api/config</code> returns the raw configuration. Both are readable without an account, which is why this page can run a live demo in your browser instead of a mock. Because <code>/api/config</code> is public, the configuration must never hold secrets, credentials or sensitive user data, and named-user lists are readable by anyone who asks.</p>
       <p>What it does not do yet: no audit log and no separate staging and production environments. Targeting by country, plan and app version is part of v1.0.0 and is live on this API: send <code>&amp;country=EG&amp;plan=pro&amp;version=2.4</code> with the flags request, or set <code>data-country</code>, <code>data-plan</code> and <code>data-version</code> on the script tag. Worker KV propagation means a flag change can take 45 to 60 seconds to appear everywhere. Those limits are stated here because you will hit them.</p>
@@ -326,7 +326,7 @@ if rf.is_on('new-checkout'):
 </main>
 
 <footer class="wrap foot">
-  <span>Rayaflow <b>v1.2.1</b> · <a href="https://github.com/rayaflow/rayaflow/blob/main/CHANGELOG.md">سجل التغييرات</a> · <a href="https://github.com/rayaflow/rayaflow/releases/tag/v1.2.1">الإصدار ١.٢.١</a> · مبني في ديسمبر ٢٠٢٦ · <a href="https://files.instinct.com/ln2lx0l5acoy">الوثائق الكاملة</a> · <a href="https://github.com/rayaflow/rayaflow">الكود على GitHub</a> · <a href="/sitemap.xml">خريطة الموقع</a></span>
+  <span>Rayaflow <b>v1.2.3</b> · <a href="https://github.com/rayaflow/rayaflow/blob/main/CHANGELOG.md">سجل التغييرات</a> · <a href="https://github.com/rayaflow/rayaflow/releases/tag/v1.2.3">الإصدار ١.٢.٣</a> · مبني في ديسمبر ٢٠٢٦ · <a href="https://files.instinct.com/ln2lx0l5acoy">الوثائق الكاملة</a> · <a href="https://github.com/rayaflow/rayaflow">الكود على GitHub</a> · <a href="/sitemap.xml">خريطة الموقع</a></span>
 </footer>
 
 <script id="demo-flags" type="application/json">{"flags":[{"key":"new-checkout","state":"percent","percent":30},{"key":"dark-mode","state":"on"},{"key":"beta-dashboard","state":"list","users":["sara","omar"]}]}</script>

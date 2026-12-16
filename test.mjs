@@ -75,6 +75,21 @@ check('list matches only named users', () => {
   assert.equal(evaluate(flag, 'u_3'), false);
 });
 
+check('named lists ignore case, percent bucketing does not', () => {
+  const listFlag = { key: 'a', state: 'list', users: ['Sara@Example.com'] };
+  assert.equal(evaluate(listFlag, 'sara@example.com'), true);
+  assert.equal(evaluate(listFlag, 'SARA@EXAMPLE.COM'), true);
+  assert.equal(reason(listFlag, 'Sara@example.com'), 'named-user');
+  assert.equal(evaluate(listFlag, 'other@example.com'), false);
+  assert.equal(reason(listFlag, 'other@example.com'), 'not-in-list');
+  // a phone keyboard capitalises the first letter; the bucket must not move
+  const pctFlag = { key: 'checkout', state: 'percent', percent: 20 };
+  assert.equal(bucket('checkout', 'Sara'), 12);
+  assert.equal(bucket('checkout', 'sara'), 36);
+  assert.equal(evaluate(pctFlag, 'Sara'), true);
+  assert.equal(evaluate(pctFlag, 'sara'), false);
+});
+
 check('no user id means no targeting', () => {
   assert.equal(evaluate({ key: 'a', state: 'percent', percent: 100 }, ''), false);
   assert.equal(evaluate({ key: 'a', state: 'list', users: [''] }, ''), false);

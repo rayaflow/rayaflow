@@ -102,6 +102,34 @@ await check('a list flag can be created', async () => {
   assert.equal(res.status, 201);
 });
 
+await check('list matching ignores case', async () => {
+  const made = await call('/api/admin/flags', {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ key: 'case-list', state: 'list', users: ['Sara@Example.com'] })
+  });
+  assert.equal(made.status, 201);
+  const lower = await (await call('/api/evaluate?key=case-list&user=sara@example.com')).json();
+  assert.equal(lower.enabled, true);
+  assert.equal(lower.reason, 'named-user');
+  const upper = await (await call('/api/evaluate?key=case-list&user=SARA@EXAMPLE.COM')).json();
+  assert.equal(upper.enabled, true);
+  assert.equal(upper.reason, 'named-user');
+  const other = await (await call('/api/evaluate?key=case-list&user=other@example.com')).json();
+  assert.equal(other.enabled, false);
+  assert.equal(other.reason, 'not-in-list');
+  const pct = await call('/api/admin/flags', {
+    method: 'POST', headers: auth,
+    // bucket('case-pct','Sara') is 34 and bucket('case-pct','sara') is 58,
+    // so 50 separates the two spellings and proves the case is not folded
+    body: JSON.stringify({ key: 'case-pct', state: 'percent', percent: 50 })
+  });
+  assert.equal(pct.status, 201);
+  const a = await (await call('/api/evaluate?key=case-pct&user=Sara')).json();
+  const b = await (await call('/api/evaluate?key=case-pct&user=sara')).json();
+  assert.equal(a.enabled, true);
+  assert.equal(b.enabled, false);
+});
+
 await check('config updatedAt moves with a change', async () => {
   const before = await (await call('/api/config')).json();
   await call('/api/admin/flags/beta-list', { method: 'PATCH', headers: auth, body: JSON.stringify({ state: 'off', rev: await revOf('beta-list') }) });

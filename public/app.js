@@ -130,7 +130,10 @@
       del.addEventListener('click', function () {
         if (!confirm('تحذف ' + flag.key + '؟ مفيش رجوع.')) return;
         api(withEnv('/api/admin/flags/' + encodeURIComponent(flag.key)) + '&rev=' + encodeURIComponent(flag.rev), { method: 'DELETE' })
-          .then(load)
+          .then(function () {
+            $('promote-error').textContent = '';
+            return load();
+          })
           .catch(function (err) { onWriteError(err, 'فشل الحذف'); });
       });
       head.appendChild(del);
@@ -318,6 +321,8 @@
 
   $('env').addEventListener('change', function () {
     envName = $('env').value;
+    // the promote result belongs to the environment it was run in
+    $('promote-error').textContent = '';
     load();
   });
 

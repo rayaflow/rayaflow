@@ -94,6 +94,17 @@
     return false;
   }
 
+  // Named-list membership ignores case. Percent bucketing stays case-sensitive.
+  function inList(list, user) {
+    var want = String(user || '').toLowerCase();
+    if (!want) return false;
+    var arr = list || [];
+    for (var i = 0; i < arr.length; i++) {
+      if (String(arr[i]).toLowerCase() === want) return true;
+    }
+    return false;
+  }
+
   function evaluate(flag, user) {
     if (!flag) return false;
     if (targetingMiss(flag)) return false;
@@ -101,7 +112,7 @@
     if (flag.state === 'off') return false;
     if (!user) return false;
     if (flag.state === 'percent') return hash32(flag.key + ':' + user) % 100 < (flag.percent || 0);
-    if (flag.state === 'list') return (flag.users || []).indexOf(user) !== -1;
+    if (flag.state === 'list') return inList(flag.users, user);
     return false;
   }
 

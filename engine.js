@@ -73,6 +73,19 @@ function targetingMiss(flag, ctx) {
   return null;
 }
 
+// Named-list membership ignores case: an address that arrives capitalised from a
+// phone keyboard still matches. Percent bucketing stays case-sensitive, so a
+// user never moves bucket.
+function inList(list, user) {
+  const want = String(user || '').toLowerCase();
+  if (!want) return false;
+  const arr = Array.isArray(list) ? list : [];
+  for (let i = 0; i < arr.length; i++) {
+    if (String(arr[i]).toLowerCase() === want) return true;
+  }
+  return false;
+}
+
 function evaluate(flag, context) {
   if (!flag) return false;
   const ctx = contextOf(context);
@@ -81,7 +94,7 @@ function evaluate(flag, context) {
   if (flag.state === 'off') return false;
   if (!ctx.user) return false;
   if (flag.state === 'percent') return bucket(flag.key, ctx.user) < (flag.percent || 0);
-  if (flag.state === 'list') return (flag.users || []).indexOf(ctx.user) !== -1;
+  if (flag.state === 'list') return inList(flag.users, ctx.user);
   return false;
 }
 
@@ -107,7 +120,7 @@ function reason(flag, context) {
     return bucket(flag.key, ctx.user) < (flag.percent || 0) ? 'in-rollout' : 'outside-rollout';
   }
   if (flag.state === 'list') {
-    return (flag.users || []).indexOf(ctx.user) !== -1 ? 'named-user' : 'not-in-list';
+    return inList(flag.users, ctx.user) ? 'named-user' : 'not-in-list';
   }
   return 'unknown-state';
 }
@@ -117,6 +130,7 @@ module.exports = {
   bucket: bucket,
   compareVersion: compareVersion,
   contextOf: contextOf,
+  inList: inList,
   targetingMiss: targetingMiss,
   evaluate: evaluate,
   evaluateAll: evaluateAll,

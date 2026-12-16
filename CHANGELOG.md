@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.2.3 — 16 December 2026
+
+Four fixes from a phone-width review. No new features.
+
+- **Named-list membership is case-insensitive.** `SARA@EXAMPLE.COM` read
+  `not-in-list` against a list holding `sara@example.com`, so a user whose
+  address arrived capitalised from a phone keyboard was locked out of a feature
+  they were named for. Membership now compares lowercased on both sides, in the
+  shared engine, the Worker and the SDK. Percent bucketing is untouched and
+  stays case-sensitive, so nobody moves bucket.
+- **The dashboard no longer overflows on a phone.** `main` is a grid with one
+  implicit `auto` track, so the widest card's min-content set the page width: at
+  375 px every card rendered 743 px and the page scrolled sideways, cutting the
+  start of every card. `grid-template-columns: minmax(0, 1fr)` pins the track to
+  the viewport.
+- **The header and the change log fit narrow screens.** The environment selector
+  was clipped to 63 px at 375 px (it showed `ction`), so the bar wraps and the
+  select keeps a 120 px minimum. Log rows wrap instead of breaking flag keys
+  mid-word.
+- **The promote result clears.** `اتنشر: …` stayed on screen after the promoted
+  flag was deleted and after switching environments. It is cleared on both.
+
 ## v1.2.2 — 16 December 2026
 
 Four fixes from the product audit. No new features.
