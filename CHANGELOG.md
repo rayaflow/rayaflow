@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.3.3 — 16 December 2026
+
+Site copy, after the six-hourly review read the live page as a developer seeing it
+for the first time.
+
+- **The FAQ no longer says the SDK reads once at load.** That was true until v1.3.1
+  and false after it: the browser SDK re-reads when the tab comes back into view.
+  Corrected in the visible FAQ and in the FAQPage JSON-LD, so the structured data
+  does not keep publishing the old claim to search engines.
+- **The install section documents what the SDK actually does**: refresh on tab
+  return, `data-refresh="SECONDS"` / `data-refresh="0"` / `Rayaflow.refresh()`, the
+  3-second timeout with one retry and `data-timeout`, and what `Rayaflow.status()`
+  values mean.
+- **The limits list names the backup and the paging**: `GET /api/admin/export`, and
+  `limit` / `before` / `hasMore` / `nextBefore` on the change log. Both shipped in
+  v1.3.0 and neither was on the page, so "can I back this up?" had no answer there.
+- **The admin API's same-origin rule is stated.** v1.3.0 dropped wildcard CORS; the
+  page did not say so, and a developer planning a separate admin UI would have found
+  out the hard way.
+
+No worker behaviour changed: the only worker diff is the version string.
+
 ## v1.3.2 — 16 December 2026
 
 A defect that the v1.3.1 verification found on the live Worker.

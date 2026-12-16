@@ -82,7 +82,7 @@
           "name": "التغيير بيظهر إمتى؟",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "على نسخة Cloudflare، تغيير الراية ممكن ياخد من ٤٥ لـ٦٠ ثانية لحد ما يظهر في الـAPI، لأن Workers KV بتنتشر على مستوى الشبكة. الـSDK بيسأل مرة عند التحميل وبيحتفظ بآخر رد ٢٤ ساعة."
+            "text": "على نسخة Cloudflare، تغيير الراية ممكن ياخد من ٤٥ لـ٦٠ ثانية لحد ما يظهر في الـAPI، لأن Workers KV بتنتشر على مستوى الشبكة. الـSDK في المتصفح بيقرأ عند التحميل، وبيقرأ تاني كل ما ترجع للتاب (مرة كل دقيقة على الأكثر)، و Rayaflow.refresh() بيقرأ فورًا. لو الشبكة وقعت، بيفضل على آخر رد محفوظ ٢٤ ساعة."
           }
         },
         {
@@ -227,6 +227,11 @@
 &lt;/script&gt;</pre>
     <button type="button" class="ghost" id="copy">انسخ</button>
     <p class="hint">لو عايز تستهدف بلد أو خطة أو إصدار، ضيف <code>data-country</code> و<code>data-plan</code> و<code>data-version</code> على نفس التاج. السيرفر بيقدّم <code>/sdk.js</code> بنفسه. شغّل <code>node server.js</code> أو انشر على Cloudflare، وبدّل <code>your-host</code> بعنوانك.</p>
+    <ul class="limits">
+      <li>القراءة بتحصل عند التحميل، وبعد كده كل ما ترجع للتاب (مرة كل دقيقة على الأكثر)، عشان الراية اللي بتتغير وانت فاتح الصفحة ما تفضلش قديمة للسشن كله. <code>data-refresh="300"</code> بيقرأ كل ٥ دقايق بدل كده (أقل حاجة ٣٠ ثانية)، و<code>data-refresh="0"</code> بيقفل الاتنين، و<code>Rayaflow.refresh()</code> بيقرأ فورًا.</li>
+      <li>المهلة الافتراضية ٣ ثواني، ومحاولة واحدة كمان لو القراءة فشلت أو اتأخرت، وبعدها بيرجع لآخر رد محفوظ. <code>data-timeout</code> بيغيّر المهلة.</li>
+      <li><code>Rayaflow.status()</code> بيقول الرد جاي من فين: <code>live</code>، <code>timeout</code>، <code>offline</code>، <code>snapshot</code>.</li>
+    </ul>
   </section>
 
   <section class="wrap panel" id="limits">
@@ -237,9 +242,10 @@
       <li>التخزين ملف JSON واحد على سيرفر واحد. لو وقع، الـSDK بيرجع لآخر رد محفوظ ٢٤ ساعة، وبعدها كل حاجة false.</li>
       <li>على Cloudflare، تغيير الراية ممكن ياخد لحد دقيقة لحد ما يظهر في الـAPI (انتشار Workers KV).</li>
       <li>في بيئتين، production وstaging، وكل طلب بياخد <code>?env=</code>. الراية اللي بتعملها في staging مش بتوصل production غير لما تنشرها بنفسك من اللوحة أو من <code>POST /api/admin/promote</code>.</li>
-      <li>كل كتابة (إنشاء، تعديل، حذف، نشر) بتتسجل في سجل تغييرات بآخر ٢٠٠ مدخل، وبيتقري من اللوحة أو من <code>GET /api/admin/changelog</code>.</li>
+      <li>كل كتابة (إنشاء، تعديل، حذف، نشر) بتتسجل في سجل تغييرات بيحتفظ بآخر ٢٠٠ مدخل، وبيتقري من اللوحة أو من <code>GET /api/admin/changelog</code>. السجل بيصفح بـ<code>limit</code> و<code>before</code> وبيرجّع <code>hasMore</code> و<code>nextBefore</code>، و<code>GET /api/admin/export</code> بينزّل البيئتين والسجل كله في ملف JSON واحد، وده الباك أب بتاعك.</li>
       <li>في SDKs لـJavaScript وNode وPython، وكلهم بيقبلوا <code>env</code>.</li>
       <li>كل راية معاها <code>rev</code>. أي كتابة لازم تبعت الـrev اللي قريته، ولو حد تاني كتب قبلك السيرفر بيرد <code>409</code> ومش بيكتب فوق شغله. على نسخة Node ده مضمون لأن العملية واحدة. على Cloudflare الحماية شغالة جوه نفس الـisolate، لكن KV مفيهاش compare-and-swap فممكن طلبين من مكانين مختلفين يتسابقوا.</li>
+      <li>الـAPI الإداري (كل مسارات <code>/api/admin</code>) مش بيبعت هيدرز CORS خالص، فلوحة الإدارة لازم تتقدّم من نفس الأصل. أي واجهة إدارة على دومين تاني مش هتشتغل، وده مقصود.</li>
       <li><code>GET /api/config</code> بيرجّع الإعداد كامل من غير مفتاح، وده مقصود. يعني متحطش فيه أسرار ولا بيانات حساسة، وقوايم الأسماء (named users) بتبقى مقروءة لأي حد بيقرأ الـAPI.</li>
     </ul>
   </section>
@@ -291,9 +297,9 @@ if rf.is_on('new-checkout'):
     <div class="prose">
       <p>Rayaflow is a feature flag service for developers who want to turn a feature on or off without shipping a deploy. It runs as a single Cloudflare Worker backed by Workers KV, or as one Node process reading a JSON file. The whole thing is MIT licensed and self-hostable.</p>
       <p>Flags come in four shapes: <strong>on</strong> for everyone, <strong>off</strong> for everyone, a <strong>percentage</strong> rollout, or a <strong>named list</strong> of users. Percentage bucketing is stable: a user's bucket is <code>hash32(flagKey + ':' + userId) % 100</code>, so the same user lands in the same bucket on every request, in the browser and on the server, without any state. Named-list membership ignores case, so an address that arrives capitalised from a phone keyboard still matches <code>sara@example.com</code>; percentage bucketing stays case-sensitive so a user never moves bucket.</p>
-      <p>Clients are deliberately boring. The JavaScript SDK is one script tag; Node and Python clients wrap the same HTTP API. Every client fails safe: a flag reads <code>false</code> until an answer arrives, keeps the last good answer for 24 hours, and falls back to <code>false</code> after that. A broken network cannot turn a flag on. It can keep a flag on for up to 24 hours if the last cached answer said so, so treat this as a safe default, not an instant emergency kill switch.</p>
+      <p>Clients are deliberately boring. The JavaScript SDK is one script tag; Node and Python clients wrap the same HTTP API. Every client fails safe: a flag reads <code>false</code> until an answer arrives, keeps the last good answer for 24 hours, and falls back to <code>false</code> after that. A broken network cannot turn a flag on. It can keep a flag on for up to 24 hours if the last cached answer said so, so treat this as a safe default, not an instant emergency kill switch. The browser SDK reads at load and again whenever the tab comes back into view, at most once a minute, so a flag changed while a page sat open does not stay stale for the session: <code>data-refresh="SECONDS"</code> polls instead (minimum 30), <code>data-refresh="0"</code> turns both off, and <code>Rayaflow.refresh()</code> asks now. A read that fails or takes longer than 3 seconds is retried once before the SDK falls back to the cache.</p>
       <p>The public API has two endpoints you will use: <code>GET /api/flags?user=ID</code> returns the resolved flags for one user, and <code>GET /api/config</code> returns the raw configuration. Both are readable without an account, which is why this page can run a live demo in your browser instead of a mock. Because <code>/api/config</code> is public, the configuration must never hold secrets, credentials or sensitive user data, and named-user lists are readable by anyone who asks. There is also <code>GET /api/evaluate?key=KEY&amp;user=ID</code> for one flag and <code>GET /api/health</code>.</p>
-      <p>What it does not do yet: the change log keeps the last 200 entries, and there is one admin token with no roles and no separate projects. Targeting by country, plan and app version is part of v1.0.0 and is live on this API: send <code>&amp;country=EG&amp;plan=pro&amp;version=2.4</code> with the flags request, or set <code>data-country</code>, <code>data-plan</code> and <code>data-version</code> on the script tag. On the Cloudflare build every write goes through one KV key, so it is one write per second and a thousand a day, and a flag change takes 45 to 60 seconds to propagate everywhere. Those limits are stated here because you will hit them.</p>
+      <p>What it does not do yet: the change log keeps the last 200 entries (it pages with <code>limit</code> and <code>before</code>, and <code>GET /api/admin/export</code> downloads both environments and the whole log as one JSON file), and there is one admin token with no roles and no separate projects. The admin API sends no CORS headers at all, so an admin UI has to be served from the same origin. Targeting by country, plan and app version is part of v1.0.0 and is live on this API: send <code>&amp;country=EG&amp;plan=pro&amp;version=2.4</code> with the flags request, or set <code>data-country</code>, <code>data-plan</code> and <code>data-version</code> on the script tag. On the Cloudflare build every write goes through one KV key, so it is one write per second and a thousand a day, and a flag change takes 45 to 60 seconds to propagate everywhere. Those limits are stated here because you will hit them.</p>
     </div>
   </section>
 
@@ -310,7 +316,7 @@ if rf.is_on('new-checkout'):
       </details>
       <details>
         <summary>التغيير بيظهر إمتى؟</summary>
-        <p>على نسخة Cloudflare، تغيير الراية ممكن ياخد من ٤٥ لـ٦٠ ثانية لحد ما يظهر في الـAPI، لأن Workers KV بتنتشر على مستوى الشبكة. الـSDK بيسأل مرة عند التحميل وبيحتفظ بآخر رد ٢٤ ساعة.</p>
+        <p>على نسخة Cloudflare، تغيير الراية ممكن ياخد من ٤٥ لـ٦٠ ثانية لحد ما يظهر في الـAPI، لأن Workers KV بتنتشر على مستوى الشبكة. الـSDK في المتصفح بيقرأ عند التحميل، وبيقرأ تاني كل ما ترجع للتاب (مرة كل دقيقة على الأكثر)، و<code>Rayaflow.refresh()</code> بيقرأ فورًا. لو الشبكة وقعت، بيفضل على آخر رد محفوظ ٢٤ ساعة.</p>
       </details>
       <details>
         <summary>هل رايات الميزات دي مفتوحة المصدر؟</summary>
@@ -326,7 +332,7 @@ if rf.is_on('new-checkout'):
 </main>
 
 <footer class="wrap foot">
-  <span>Rayaflow <b>v1.3.2</b> · <a href="https://github.com/rayaflow/rayaflow/blob/main/CHANGELOG.md">سجل التغييرات</a> · <a href="https://github.com/rayaflow/rayaflow/releases/tag/v1.3.2">الإصدار ١.٣.٢</a> · مبني في ديسمبر ٢٠٢٦ · <a href="https://files.instinct.com/ln2lx0l5acoy">الوثائق الكاملة</a> · <a href="https://github.com/rayaflow/rayaflow">الكود على GitHub</a> · <a href="/sitemap.xml">خريطة الموقع</a></span>
+  <span>Rayaflow <b>v1.3.3</b> · <a href="https://github.com/rayaflow/rayaflow/blob/main/CHANGELOG.md">سجل التغييرات</a> · <a href="https://github.com/rayaflow/rayaflow/releases/tag/v1.3.3">الإصدار ١.٣.٣</a> · مبني في ديسمبر ٢٠٢٦ · <a href="https://files.instinct.com/ln2lx0l5acoy">الوثائق الكاملة</a> · <a href="https://github.com/rayaflow/rayaflow">الكود على GitHub</a> · <a href="/sitemap.xml">خريطة الموقع</a></span>
 </footer>
 
 <script id="demo-flags" type="application/json">{"flags":[{"key":"new-checkout","state":"percent","percent":30},{"key":"dark-mode","state":"on"},{"key":"beta-dashboard","state":"list","users":["sara","omar"]}]}</script>
