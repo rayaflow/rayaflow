@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.2.4 — 16 December 2026
+
+A copy fix on the site, plus the version bump so the tag, the worker and the site
+agree. No behaviour change.
+
+- **The site no longer claims two features are missing.** Both language blocks said
+  "no audit log and no separate staging and production environments", a leftover from
+  before v1.1.0, on a page that describes both three paragraphs earlier. Replaced with
+  the limits that are true today: the change log keeps the last 200 entries, there is
+  one admin token with no roles and no separate projects, and on the Cloudflare build
+  every write goes through one KV key, so one write per second and a thousand a day.
+- **The public API is described accurately.** The English block called `/api/flags` and
+  `/api/config` "two endpoints"; `/api/evaluate` and `/api/health` are public too and
+  are now named.
+
 ## v1.2.3 — 16 December 2026
 
 Four fixes from a phone-width review. No new features.
