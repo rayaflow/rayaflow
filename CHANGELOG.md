@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.3.2 — 16 December 2026
+
+A defect that the v1.3.1 verification found on the live Worker.
+
+- **The SDK no longer gives up on a cold start.** Its default timeout was 1500 ms and
+  a cold Worker start measured 1606 ms on the live worker, so the first visit of the
+  day could time out and show every flag off. That is the safe direction, but it is
+  wrong: a page that should have shown a feature did not. The default is now 3000 ms,
+  and a failed or timed-out read is retried once before the SDK falls back to the
+  cache. `data-timeout` still overrides the timeout.
+
 ## v1.3.1 — 16 December 2026
 
 One P2 finding from the audit: the SDK went stale in an open tab.

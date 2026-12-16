@@ -203,6 +203,23 @@ await checkAsync('sdk live path reports live, caches, and serves the cache offli
   assert.equal(reused.isOn('a'), true, 'the cached answer is used when the network fails');
 });
 
+await checkAsync('sdk retries once before giving up', async () => {
+  let calls = 0;
+  const mem = { getItem: () => null, setItem: () => {} };
+  const doc = { currentScript: { src: 'https://x.test/sdk.js', dataset: { user: 'u_retry' } }, getElementById: () => null, getElementsByTagName: () => [], visibilityState: 'visible' };
+  const build = new Function('window', 'document', 'localStorage', 'fetch', 'setTimeout', 'clearTimeout', 'setInterval', 'URL', 'console', 'Date',
+    sdkSource + '\nreturn window.Rayaflow;');
+  const instance = build({ localStorage: mem }, doc, mem, () => {
+    calls++;
+    if (calls === 1) return Promise.reject(new Error('cold'));
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({ flags: { a: true } }) });
+  }, setTimeout, clearTimeout, () => 0, URL, console, { now: () => Date.now() });
+  await instance.ready();
+  assert.equal(calls, 2, 'the first failure is retried once');
+  assert.equal(instance.status(), 'live');
+  assert.equal(instance.isOn('a'), true);
+});
+
 await checkAsync('sdk re-reads when the tab comes back after a minute', async () => {
   let calls = 0;
   let listener = null;

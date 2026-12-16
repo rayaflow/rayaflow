@@ -36,7 +36,9 @@
   var refreshSeconds = Number(data.refresh) || 0;
   var refreshMode = data.refresh === undefined ? 'focus' : (refreshSeconds > 0 ? 'timer' : 'off');
   var lastLoad = 0;
-  var timeout = Number(data.timeout || 1500);
+  // A cold Worker start measured 1.6s, so 1.5s timed out on the first visit and
+  // served nothing. 3s, plus one retry, keeps the first load honest.
+  var timeout = Number(data.timeout || 3000);
   var cacheKey = 'rayaflow:cache:' + userId;
 
   var flags = {};
@@ -158,13 +160,16 @@
     }
   }
 
-  function load() {
+  function load(retry) {
     lastLoad = Date.now();
     if (!endpoint) return settle(readCache() || {}, 'no-endpoint');
 
     var done = false;
     var timer = setTimeout(function () {
-      if (!done) { done = true; settle(readCache() || {}, 'timeout'); }
+      if (done) return;
+      done = true;
+      if (!retry) return load(true);
+      settle(readCache() || {}, 'timeout');
     }, timeout);
 
     function finish(map, why) {
@@ -172,6 +177,16 @@
       done = true;
       clearTimeout(timer);
       settle(map, why);
+    }
+
+    // One retry, then give up to the cache. A cold start or a flaky network
+    // should not leave every flag off for the life of the page.
+    function failed(why) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (!retry) return load(true);
+      settle(readCache() || {}, why);
     }
 
     try {
@@ -191,10 +206,10 @@
         writeCache(map);
         finish(map, 'live');
       }).catch(function () {
-        finish(readCache() || {}, 'offline');
+        failed('offline');
       });
     } catch (e) {
-      finish(readCache() || {}, 'offline');
+      failed('offline');
     }
   }
 
