@@ -193,7 +193,7 @@ function conflictResponse(current) {
     error: 'conflict',
     message: 'this flag changed since you read it (rev ' + (current && current.rev) + ' now); reload and try again',
     current: current ? publicFlag(current) : null
-  }, 409, CORS);
+  }, 409, ADMIN_HEADERS);
 }
 
 // Same ceiling as the Node server. request.json() buffers whatever arrives, so
@@ -240,8 +240,8 @@ function envFrom(url) {
   return ENVS.indexOf(wanted) === -1 ? null : wanted;
 }
 
-function unknownEnvResponse() {
-  return json({ error: 'unknown environment', allowed: ENVS }, 400, CORS);
+function unknownEnvResponse(headers) {
+  return json({ error: 'unknown environment', allowed: ENVS }, 400, headers || CORS);
 }
 
 function flagsOf(config, name) {
@@ -431,6 +431,18 @@ const CORS = {
   'Access-Control-Max-Age': '86400'
 };
 
+// The admin API is same-origin only. A wildcard here would let any page drive it
+// if it ever got hold of a token, so admin responses carry no CORS headers at
+// all; the dashboard is served from the same origin and needs none.
+const ADMIN_HEADERS = {};
+
+// The log keeps CHANGELOG_MAX entries; this is how many one response returns.
+function clampLimit(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 50;
+  return Math.min(Math.floor(n), CHANGELOG_MAX);
+}
+
 function text(body, type) {
   return new Response(body, {
     status: 200,
@@ -457,7 +469,8 @@ async function handle(request, env) {
   const path = url.pathname;
 
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: CORS });
+    const adminPath = path.startsWith('/api/admin');
+    return new Response(null, { status: 204, headers: adminPath ? ADMIN_HEADERS : CORS });
   }
 
   if (path === '/sdk.js') return text(SDK_JS, 'application/javascript; charset=utf-8');
@@ -545,7 +558,7 @@ async function handle(request, env) {
   }
 
   if (path.startsWith('/api/admin')) {
-    if (!(await authorized(request, env))) return json({ error: 'admin token required' }, 401, CORS);
+    if (!(await authorized(request, env))) return json({ error: 'admin token required' }, 401, ADMIN_HEADERS);
 
     // Writes take the lock before reading, so the revision they check is the one
     // they will write against.
@@ -554,7 +567,7 @@ async function handle(request, env) {
     try {
     const config = await readConfig(env);
     const stage = envFrom(url);
-    if (!stage) return unknownEnvResponse();
+    if (!stage) return unknownEnvResponse(ADMIN_HEADERS);
     const actor = actorOf(request);
     const sourceIp = request.headers.get('CF-Connecting-IP') || '';
     const parts = path.split('/').filter(Boolean);
@@ -562,24 +575,49 @@ async function handle(request, env) {
 
     if (path === '/api/admin/changelog' && request.method === 'GET') {
       const want = url.searchParams.get('env');
-      const entries = (config.changelog || []).filter((entry) => !want || entry.env === want).slice(-100).reverse();
-      return json({ env: want || null, entries, total: (config.changelog || []).length }, 200, CORS);
+      const limit = clampLimit(url.searchParams.get('limit'));
+      const before = url.searchParams.get('before');
+      const mine = (config.changelog || []).filter((entry) => !want || entry.env === want).slice().reverse();
+      const older = before ? mine.filter((entry) => String(entry.at) < String(before)) : mine;
+      const entries = older.slice(0, limit);
+      return json({
+        env: want || null,
+        entries: entries,
+        total: mine.length,
+        hasMore: older.length > entries.length,
+        nextBefore: entries.length ? entries[entries.length - 1].at : null
+      }, 200, ADMIN_HEADERS);
+    }
+
+    // A whole-config dump for backup: both environments and the log, so a
+    // restore never depends on reading the dashboard back.
+    if (path === '/api/admin/export' && request.method === 'GET') {
+      return json({
+        exportedAt: new Date().toISOString(),
+        version: config.version,
+        updatedAt: config.updatedAt,
+        environments: {
+          production: flagsOf(config, 'production'),
+          staging: flagsOf(config, 'staging')
+        },
+        changelog: config.changelog || []
+      }, 200, Object.assign({ 'Content-Disposition': 'attachment; filename="rayaflow-export.json"' }, ADMIN_HEADERS));
     }
 
     if (path === '/api/admin/promote' && request.method === 'POST') {
       const parsed = await readBodyJson(request);
-      if (parsed.error) return json({ error: parsed.error }, 400, CORS);
+      if (parsed.error) return json({ error: parsed.error }, 400, ADMIN_HEADERS);
       const body = parsed.body;
-      if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, CORS);
+      if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, ADMIN_HEADERS);
       const from = String(body.from || 'staging').toLowerCase();
       const to = String(body.to || 'production').toLowerCase();
       if (ENVS.indexOf(from) === -1 || ENVS.indexOf(to) === -1) {
-        return json({ error: 'from and to must be one of ' + ENVS.join(', ') }, 400, CORS);
+        return json({ error: 'from and to must be one of ' + ENVS.join(', ') }, 400, ADMIN_HEADERS);
       }
-      if (from === to) return json({ error: 'from and to are the same environment' }, 400, CORS);
+      if (from === to) return json({ error: 'from and to are the same environment' }, 400, ADMIN_HEADERS);
       const only = Array.isArray(body.keys) && body.keys.length ? body.keys.map(String) : null;
       const source = flagsOf(config, from).filter((one) => !only || only.indexOf(one.key) !== -1);
-      if (!source.length) return json({ error: 'nothing to promote', from }, 404, CORS);
+      if (!source.length) return json({ error: 'nothing to promote', from }, 404, ADMIN_HEADERS);
       const target = flagsOf(config, to).slice();
       const promoted = [];
       for (const flag of source) {
@@ -595,79 +633,79 @@ async function handle(request, env) {
       const environments = Object.assign({}, config.environments);
       environments[to] = target;
       const saved = await writeConfig(env, { environments, changelog: config.changelog, version: config.version, updatedAt: config.updatedAt });
-      return json({ from, to, promoted, version: saved.version }, 200, CORS);
+      return json({ from, to, promoted, version: saved.version }, 200, ADMIN_HEADERS);
     }
 
     if (path === '/api/admin/flags' && request.method === 'GET') {
-      return json({ env: stage, version: config.version, updatedAt: config.updatedAt, flags: flagsOf(config, stage).map(publicFlag) }, 200, CORS);
+      return json({ env: stage, version: config.version, updatedAt: config.updatedAt, flags: flagsOf(config, stage).map(publicFlag) }, 200, ADMIN_HEADERS);
     }
 
     if (path === '/api/admin/flags' && request.method === 'POST') {
       const parsed = await readBodyJson(request);
-      if (parsed.error) return json({ error: parsed.error }, 400, CORS);
+      if (parsed.error) return json({ error: parsed.error }, 400, ADMIN_HEADERS);
       const body = parsed.body;
-      if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, CORS);
+      if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, ADMIN_HEADERS);
       const flag = clean(body, { createdAt: new Date().toISOString() });
       const problem = validate(flag);
-      if (problem) return json({ error: problem }, 400, CORS);
-      if (flagsOf(config, stage).some((one) => one.key === flag.key)) return json({ error: 'a flag with that key already exists' }, 409, CORS);
+      if (problem) return json({ error: problem }, 400, ADMIN_HEADERS);
+      if (flagsOf(config, stage).some((one) => one.key === flag.key)) return json({ error: 'a flag with that key already exists' }, 409, ADMIN_HEADERS);
       const environments = Object.assign({}, config.environments);
       environments[stage] = flagsOf(config, stage).concat([flag]);
       logWrite(config, 'create', stage, flag.key, null, publicFlag(flag), actor, sourceIp);
       const next = await writeConfig(env, { environments, changelog: config.changelog, version: config.version, updatedAt: config.updatedAt });
-      return json({ flag: publicFlag(flag), version: next.version }, 201, CORS);
+      return json({ flag: publicFlag(flag), version: next.version }, 201, ADMIN_HEADERS);
     }
 
     if (key && request.method === 'PATCH') {
       const existing = flagsOf(config, stage).find((one) => one.key === key);
-      if (!existing) return json({ error: 'unknown flag', key }, 404, CORS);
+      if (!existing) return json({ error: 'unknown flag', key }, 404, ADMIN_HEADERS);
       const parsed = await readBodyJson(request);
-      if (parsed.error) return json({ error: parsed.error }, 400, CORS);
+      if (parsed.error) return json({ error: parsed.error }, 400, ADMIN_HEADERS);
       const body = parsed.body;
-      if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, CORS);
+      if (!isPlainObject(body)) return json({ error: 'body must be a JSON object' }, 400, ADMIN_HEADERS);
       const want = expectedRev(request, body, url);
       if (want === null) {
         return json({
           error: 'rev required',
           message: 'send the rev you read with the write (body.rev, ?rev= or If-Match) so a stale write cannot overwrite a newer one',
           current: publicFlag(existing)
-        }, 428, CORS);
+        }, 428, ADMIN_HEADERS);
       }
       if (want !== (Number(existing.rev) || 1)) return conflictResponse(existing);
       const next = clean(Object.assign({}, body, { key: existing.key }), existing);
       const problem = validate(next);
-      if (problem) return json({ error: problem }, 400, CORS);
+      if (problem) return json({ error: problem }, 400, ADMIN_HEADERS);
       next.rev = (Number(existing.rev) || 1) + 1;
       next.updatedAt = new Date().toISOString();
       const environments = Object.assign({}, config.environments);
       environments[stage] = flagsOf(config, stage).map((one) => (one.key === key ? next : one));
       logWrite(config, 'update', stage, key, publicFlag(existing), publicFlag(next), actor, sourceIp);
       const saved = await writeConfig(env, { environments, changelog: config.changelog, version: config.version, updatedAt: config.updatedAt });
-      return json({ flag: publicFlag(next), version: saved.version }, 200, CORS);
+      return json({ flag: publicFlag(next), version: saved.version }, 200, ADMIN_HEADERS);
     }
 
     if (key && request.method === 'DELETE') {
       const doomed = flagsOf(config, stage).find((one) => one.key === key);
-      if (!doomed) return json({ error: 'unknown flag', key }, 404, CORS);
+      if (!doomed) return json({ error: 'unknown flag', key }, 404, ADMIN_HEADERS);
       const wantDelete = expectedRev(request, null, url);
       if (wantDelete === null) {
-        return json({ error: 'rev required', message: 'send the rev you read with the delete (?rev= or If-Match)', current: publicFlag(doomed) }, 428, CORS);
+        return json({ error: 'rev required', message: 'send the rev you read with the delete (?rev= or If-Match)', current: publicFlag(doomed) }, 428, ADMIN_HEADERS);
       }
       if (wantDelete !== (Number(doomed.rev) || 1)) return conflictResponse(doomed);
       const environments = Object.assign({}, config.environments);
       environments[stage] = flagsOf(config, stage).filter((one) => one.key !== key);
       logWrite(config, 'delete', stage, key, publicFlag(doomed), null, actor, sourceIp);
       const saved = await writeConfig(env, { environments, changelog: config.changelog, version: config.version, updatedAt: config.updatedAt });
-      return json({ deleted: key, version: saved.version }, 200, CORS);
+      return json({ deleted: key, version: saved.version }, 200, ADMIN_HEADERS);
     }
 
-    return json({ error: 'not found' }, 404, CORS);
+    return json({ error: 'not found' }, 404, ADMIN_HEADERS);
     } finally {
       if (release) release();
     }
   }
 
-  return json({ error: 'not found' }, 404, CORS);
+  return json({ error: 'not found' }, 404, ADMIN_HEADERS);
 }
 
 export default {

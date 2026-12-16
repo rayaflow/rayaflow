@@ -283,37 +283,57 @@
     })).then(function (rows) { renderTest(user, rows); });
   });
 
-  function loadLog() {
-    return api('/api/admin/changelog?env=' + encodeURIComponent(envName)).then(function (body) {
-      var host = $('log');
+  var logShown = 0;
+  var logBefore = null;
+  var logHasMore = false;
+  var logTotal = 0;
+
+  function logRow(entry) {
+    var li = document.createElement('li');
+    var when = document.createElement('span');
+    when.className = 'log-at';
+    when.textContent = (entry.at || '').replace('T', ' ').slice(0, 19);
+    var what = document.createElement('span');
+    what.className = 'log-what';
+    what.textContent = entry.action + ' · ' + entry.env + ' · ' + entry.key;
+    var delta = document.createElement('span');
+    delta.className = 'log-delta';
+    var before = entry.before ? entry.before.state : '—';
+    var after = entry.after ? entry.after.state : '—';
+    delta.textContent = before + ' → ' + after;
+    li.appendChild(when);
+    li.appendChild(what);
+    li.appendChild(delta);
+    return li;
+  }
+
+  function renderLog(entries, reset) {
+    var host = $('log');
+    if (reset) {
       host.textContent = '';
-      var entries = body.entries || [];
-      $('log-count').textContent = entries.length ? entries.length + ' من ' + body.total : 'فاضي';
-      if (!entries.length) {
-        var empty = document.createElement('li');
-        empty.className = 'log-empty';
-        empty.textContent = 'مفيش تغييرات مسجّلة في ' + envName + ' لسه.';
-        host.appendChild(empty);
-        return;
-      }
-      entries.forEach(function (entry) {
-        var li = document.createElement('li');
-        var when = document.createElement('span');
-        when.className = 'log-at';
-        when.textContent = (entry.at || '').replace('T', ' ').slice(0, 19);
-        var what = document.createElement('span');
-        what.className = 'log-what';
-        what.textContent = entry.action + ' · ' + entry.env + ' · ' + entry.key;
-        var delta = document.createElement('span');
-        delta.className = 'log-delta';
-        var before = entry.before ? entry.before.state : '—';
-        var after = entry.after ? entry.after.state : '—';
-        delta.textContent = before + ' → ' + after;
-        li.appendChild(when);
-        li.appendChild(what);
-        li.appendChild(delta);
-        host.appendChild(li);
-      });
+      logShown = 0;
+    }
+    if (!entries.length && !logShown) {
+      var empty = document.createElement('li');
+      empty.className = 'log-empty';
+      empty.textContent = 'مفيش تغييرات مسجّلة في ' + envName + ' لسه.';
+      host.appendChild(empty);
+    }
+    entries.forEach(function (entry) { host.appendChild(logRow(entry)); });
+    logShown += entries.length;
+    $('log-count').textContent = logShown ? logShown + ' من ' + logTotal : 'فاضي';
+    $('log-more').hidden = !logHasMore;
+  }
+
+  function loadLog(reset) {
+    if (reset === undefined) reset = true;
+    var url = '/api/admin/changelog?env=' + encodeURIComponent(envName) + '&limit=50';
+    if (!reset && logBefore) url += '&before=' + encodeURIComponent(logBefore);
+    return api(url).then(function (body) {
+      logHasMore = !!body.hasMore;
+      logBefore = body.nextBefore || null;
+      logTotal = body.total || 0;
+      renderLog(body.entries || [], reset);
     }).catch(function (err) {
       status('سجل التغييرات فشل: ' + err.message, 'bad');
     });
@@ -338,6 +358,33 @@
     }).catch(function (err) {
       $('promote-error').textContent = 'النشر فشل: ' + err.message;
     });
+  });
+
+  $('log-more').addEventListener('click', function () {
+    loadLog(false);
+  });
+
+  $('export').addEventListener('click', function () {
+    if (!token) {
+      status('محتاج مفتاح الإدارة', 'bad');
+      return;
+    }
+    fetch('/api/admin/export', { headers: { Authorization: 'Bearer ' + token } })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.blob();
+      })
+      .then(function (blob) {
+        var link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = 'rayaflow-export.json';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(link.href); }, 2000);
+        status('النسخة اتنزلت', 'ok');
+      })
+      .catch(function (err) { status('تنزيل النسخة فشل: ' + err.message, 'bad'); });
   });
 
   var sdkLine = '<script src="' + location.origin + '/sdk.js" data-user="USER_ID"><\/script>';

@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.3.0 — 16 December 2026
+
+Three of the audit's P1 and P2 findings, in both runtimes. No breaking changes.
+
+- **The change log pages.** `GET /api/admin/changelog` now takes `limit` (1-200,
+  default 50) and `before` (the `at` of the oldest entry you already have) and
+  answers `{entries, total, hasMore, nextBefore}`. It used to return the last 100 of
+  a 200-entry log with no way to reach the rest, so anything older than 100 entries
+  was invisible. The dashboard shows "اعرض الأقدم" while there is more.
+- **Backups exist.** `GET /api/admin/export` returns both environments and the
+  change log as one JSON file with `Content-Disposition: attachment`, and the
+  dashboard has a "نزّل نسخة" button. This closes the audit's "no backup of the KV
+  value" finding on the read side; restore is still a manual write, and the README
+  says so.
+- **The admin API is same-origin only.** Both runtimes answered admin requests with
+  `Access-Control-Allow-Origin: *`, so any page could drive the admin API if it ever
+  got hold of a token. Admin responses and their preflights now carry no CORS
+  headers at all; the public endpoints keep `*`.
+- **Tests for all three**, in the Node server suite and the Worker suite.
+
 ## v1.2.4 — 16 December 2026
 
 A copy fix on the site, plus the version bump so the tag, the worker and the site

@@ -381,6 +381,39 @@ if (!up) {
     assert.ok(actions.indexOf('promote:production') !== -1, 'promote must be logged');
   });
 
+  const paged = await get('/api/admin/changelog?env=production&limit=1', auth);
+  check('the change log pages with limit and before', () => {
+    assert.equal(paged.status, 200);
+    assert.equal(paged.body.entries.length, 1);
+    assert.equal(paged.body.hasMore, true);
+    assert.ok(paged.body.total >= 2);
+    assert.ok(paged.body.nextBefore);
+  });
+  const paged2 = await get('/api/admin/changelog?env=production&limit=1&before=' + encodeURIComponent(paged.body.nextBefore), auth);
+  check('the second page is strictly older', () => {
+    assert.equal(paged2.body.entries.length, 1);
+    assert.ok(paged2.body.entries[0].at < paged.body.nextBefore);
+  });
+
+  const pubCors = await get('/api/health');
+  const adminCors = await get('/api/admin/flags', auth);
+  check('CORS is wildcard on the public API and absent on the admin API', () => {
+    assert.equal(pubCors.headers.get('access-control-allow-origin'), '*');
+    assert.equal(adminCors.headers.get('access-control-allow-origin'), null);
+  });
+
+  const exported = await fetch(base + '/api/admin/export', { headers: auth });
+  check('export dumps both environments and the log', async () => {
+    assert.equal(exported.status, 200);
+    assert.match(exported.headers.get('content-disposition') || '', /attachment/);
+    const body = await exported.json();
+    assert.ok(Array.isArray(body.environments.production));
+    assert.ok(Array.isArray(body.environments.staging));
+    assert.ok(Array.isArray(body.changelog));
+  });
+  const exportAnon = await fetch(base + '/api/admin/export');
+  check('export without the token is refused', () => assert.equal(exportAnon.status, 401));
+
   const stgLog = await get('/api/admin/changelog?env=staging', auth);
   check('the change log can be filtered by environment', () => {
     assert.ok(stgLog.body.entries.every((e) => e.env === 'staging'));

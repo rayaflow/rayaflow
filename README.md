@@ -170,6 +170,12 @@ Network failure falls back to the last answer cached in the browser (24 hours), 
 | `POST /api/admin/flags` | create |
 | `PATCH /api/admin/flags/:key` | change state, percentage or list |
 | `DELETE /api/admin/flags/:key` | delete |
+| `POST /api/admin/promote` | copy staging into production (`{"from":"staging","to":"production","keys":["a"]}`) |
+| `GET /api/admin/changelog?env=production&limit=50&before=ISO` | `{entries,total,hasMore,nextBefore}`, newest first |
+| `GET /api/admin/export` | both environments and the log as one JSON file |
+
+Admin responses carry no CORS headers at all, so only a page served from the same
+origin can drive them. The public endpoints keep `Access-Control-Allow-Origin: *`.
 
 ### No server at all
 
@@ -222,6 +228,13 @@ evaluate `list` flags offline: every named user reads as off. That is deliberate
 (the endpoint is public). For a snapshot that includes named users, export from
 the admin API instead, or write the snapshot by hand.
 
+
+## Backups
+
+`GET /api/admin/export` (or the "نزّل نسخة" button on the dashboard) returns the
+whole configuration — both environments and the change log — as one JSON file. Keep
+it somewhere other than the Worker's KV: if the key is lost or corrupted, that file
+is the only record. Restoring is a manual write, there is no import endpoint yet.
 
 ## Concurrent admin writes
 

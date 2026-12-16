@@ -8,7 +8,7 @@
 </head>
 <body>
 <header class="bar">
-  <div class="brand">Rayaflow <span class="ver">v1.2.4</span></div>
+  <div class="brand">Rayaflow <span class="ver">v1.3.0</span></div>
   <label class="env-pick">البيئة
     <select id="env">
       <option value="production">production</option>
@@ -66,6 +66,7 @@
       <span class="count" id="log-count"></span>
     </div>
     <ul class="log" id="log"></ul>
+    <button type="button" id="log-more" hidden>اعرض الأقدم</button>
   </section>
 
   <section class="card">
@@ -75,6 +76,12 @@
       <button type="submit">اختبر</button>
     </form>
     <div id="test-out" class="test-out"><p class="hint">اكتب معرّف مستخدم واضغط اختبر.</p></div>
+  </section>
+
+  <section class="card">
+    <h2>نسخة احتياطية</h2>
+    <p class="hint">تنزيل الإعداد كله — رايات production وstaging والسجل — في ملف JSON واحد. خزّنه بره الـworker.</p>
+    <button type="button" id="export">نزّل نسخة</button>
   </section>
 
   <section class="card">

@@ -479,7 +479,10 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const parts = url.pathname.split('/').filter(Boolean);
 
-  cors(res);
+  // The admin API is same-origin only: no wildcard CORS, so a page on another
+  // origin cannot drive it even if it ever got hold of a token. The Worker does
+  // the same.
+  if (!url.pathname.startsWith('/api/admin')) cors(res);
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -583,10 +586,36 @@ async function handle(req, res) {
     // append-only write history, newest first
     if (url.pathname === '/api/admin/changelog' && req.method === 'GET') {
       const want = url.searchParams.get('env');
-      const entries = (db.changelog || []).filter(function (entry) {
+      const limitRaw = Number(url.searchParams.get('limit'));
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), CHANGELOG_MAX) : 50;
+      const before = url.searchParams.get('before');
+      const mine = (db.changelog || []).filter(function (entry) {
         return !want || entry.env === want;
-      }).slice(-100).reverse();
-      send(res, 200, { env: want || null, entries: entries, total: (db.changelog || []).length });
+      }).slice().reverse();
+      const older = before ? mine.filter(function (entry) { return String(entry.at) < String(before); }) : mine;
+      const entries = older.slice(0, limit);
+      send(res, 200, {
+        env: want || null,
+        entries: entries,
+        total: mine.length,
+        hasMore: older.length > entries.length,
+        nextBefore: entries.length ? entries[entries.length - 1].at : null
+      });
+      return;
+    }
+
+    // A whole-config dump for backup: both environments plus the log.
+    if (url.pathname === '/api/admin/export' && req.method === 'GET') {
+      send(res, 200, {
+        exportedAt: new Date().toISOString(),
+        version: db.version,
+        updatedAt: db.updatedAt,
+        environments: {
+          production: flagsOf(db, 'production'),
+          staging: flagsOf(db, 'staging')
+        },
+        changelog: db.changelog || []
+      }, { 'Content-Disposition': 'attachment; filename="rayaflow-export.json"' });
       return;
     }
 

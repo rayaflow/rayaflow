@@ -130,6 +130,48 @@ await check('list matching ignores case', async () => {
   assert.equal(b.enabled, false);
 });
 
+await check('the change log pages and says when there is more', async () => {
+  for (const k of ['page-a', 'page-b', 'page-c']) {
+    const res = await call('/api/admin/flags', { method: 'POST', headers: auth, body: JSON.stringify({ key: k, state: 'on' }) });
+    assert.equal(res.status, 201);
+  }
+  const first = await (await call('/api/admin/changelog?env=production&limit=2', { headers: auth })).json();
+  assert.equal(first.entries.length, 2);
+  assert.equal(first.hasMore, true);
+  assert.ok(first.total >= 3, 'total counts the entries for that environment');
+  const next = await (await call('/api/admin/changelog?env=production&limit=2&before=' + encodeURIComponent(first.nextBefore), { headers: auth })).json();
+  assert.ok(next.entries.length >= 1);
+  assert.ok(next.entries[0].at < first.nextBefore, 'the second page is strictly older');
+  const all = await (await call('/api/admin/changelog?env=production&limit=200', { headers: auth })).json();
+  assert.equal(all.hasMore, false);
+  const junk = await (await call('/api/admin/changelog?env=production&limit=abc', { headers: auth })).json();
+  assert.equal(junk.entries.length, Math.min(junk.total, 50), 'a bad limit falls back to the default');
+});
+
+await check('admin responses carry no wildcard CORS, public ones do', async () => {
+  const pub = await call('/api/health');
+  assert.equal(pub.headers.get('access-control-allow-origin'), '*');
+  const admin = await call('/api/admin/flags', { headers: auth });
+  assert.equal(admin.headers.get('access-control-allow-origin'), null);
+  const adminPre = await call('/api/admin/flags', { method: 'OPTIONS' });
+  assert.equal(adminPre.headers.get('access-control-allow-origin'), null);
+  const pubPre = await call('/api/flags?user=u_1', { method: 'OPTIONS' });
+  assert.equal(pubPre.headers.get('access-control-allow-origin'), '*');
+});
+
+await check('export dumps both environments and the log, and needs the token', async () => {
+  const res = await call('/api/admin/export', { headers: auth });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-disposition') || '', /attachment/);
+  const body = await res.json();
+  assert.ok(Array.isArray(body.environments.production));
+  assert.ok(Array.isArray(body.environments.staging));
+  assert.ok(Array.isArray(body.changelog));
+  assert.equal(typeof body.version, 'number');
+  const anon = await call('/api/admin/export');
+  assert.equal(anon.status, 401);
+});
+
 await check('config updatedAt moves with a change', async () => {
   const before = await (await call('/api/config')).json();
   await call('/api/admin/flags/beta-list', { method: 'PATCH', headers: auth, body: JSON.stringify({ state: 'off', rev: await revOf('beta-list') }) });
