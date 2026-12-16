@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.3.1 — 16 December 2026
+
+One P2 finding from the audit: the SDK went stale in an open tab.
+
+- **The browser SDK refreshes.** It read once at load and never again, so a flag
+  changed while a tab sat open stayed stale for the whole session: a page left open
+  overnight kept yesterday's answer. It now re-reads when the tab comes back into
+  view, at most once a minute. `data-refresh="SECONDS"` polls instead (minimum 30),
+  `data-refresh="0"` turns both off, and `Rayaflow.refresh()` asks right now. The
+  fail-safe rules are unchanged: a failed refresh falls back to the cached answer, and
+  nothing turns a flag on that the server did not say was on.
+- **The SDK's network paths are tested**, not just the snapshot path: the live answer,
+  the cache being written, the cache being served when the network fails, the minute
+  gate on refresh, and `data-refresh="0"` leaving no listener behind.
+
 ## v1.3.0 — 16 December 2026
 
 Three of the audit's P1 and P2 findings, in both runtimes. No breaking changes.

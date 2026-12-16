@@ -29,6 +29,13 @@
   var plan = data.plan || '';
   var version = data.version || '';
   var envName = data.env || 'production';
+  // Refresh: by default the SDK re-reads when the tab comes back into view, at
+  // most once a minute, so a flag changed while the page sat open does not stay
+  // stale for the whole session. data-refresh="SECONDS" polls instead, and
+  // data-refresh="0" turns both off.
+  var refreshSeconds = Number(data.refresh) || 0;
+  var refreshMode = data.refresh === undefined ? 'focus' : (refreshSeconds > 0 ? 'timer' : 'off');
+  var lastLoad = 0;
   var timeout = Number(data.timeout || 1500);
   var cacheKey = 'rayaflow:cache:' + userId;
 
@@ -152,6 +159,7 @@
   }
 
   function load() {
+    lastLoad = Date.now();
     if (!endpoint) return settle(readCache() || {}, 'no-endpoint');
 
     var done = false;
@@ -190,6 +198,29 @@
     }
   }
 
+  function refresh() {
+    if (!endpoint) return;
+    if (state === 'snapshot' || state === 'snapshot-error') return;
+    load();
+  }
+
+  function startRefresh() {
+    if (refreshMode === 'off') return;
+    if (refreshMode === 'timer') {
+      setInterval(function () {
+        if (document.visibilityState === 'hidden') return;
+        refresh();
+      }, Math.max(30, refreshSeconds) * 1000);
+      return;
+    }
+    if (!document.addEventListener) return;
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastLoad < 60000) return;
+      refresh();
+    });
+  }
+
   var Rayaflow = {
     ready: function () {
       if (!readyPromise) {
@@ -205,6 +236,8 @@
       return fallback === undefined ? false : !!fallback;
     },
     all: function () { return Object.assign({}, flags); },
+    // Ask the server again now. Same safe path as the automatic refresh.
+    refresh: function () { refresh(); return Rayaflow; },
     user: userId,
     status: function () { return state; },
     // Zero-server path: paste the JSON the dashboard exports and evaluate here.
@@ -226,5 +259,6 @@
     }
   } else {
     load();
+    startRefresh();
   }
 })(window, document);

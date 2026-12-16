@@ -158,6 +158,11 @@ await Rayaflow.ready()
 Network failure falls back to the last answer cached in the browser (24 hours), then to
 `false`. Failure closes a feature, it never opens one.
 
+The SDK reads once at load, then re-reads when the tab comes back into view, at most
+once a minute, so a flag changed while a page sat open does not stay stale for the whole
+session. `data-refresh="300"` polls every 300 seconds instead (minimum 30), and
+`data-refresh="0"` turns both off. `Rayaflow.refresh()` asks right now.
+
 ### API
 
 | Request | Returns |

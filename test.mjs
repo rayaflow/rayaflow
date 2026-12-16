@@ -13,6 +13,11 @@ function check(name, fn) {
   catch (err) { fails.push(name + ': ' + err.message); console.log('FAIL ' + name + ' -> ' + err.message); }
 }
 
+async function checkAsync(name, fn) {
+  try { await fn(); pass++; console.log('ok   ' + name); }
+  catch (err) { fails.push(name + ': ' + err.message); console.log('FAIL ' + name + ' -> ' + err.message); }
+}
+
 // ---------------------------------------------------------------- engine
 
 check('hash is stable across runs', () => {
@@ -149,6 +154,103 @@ check('sdk snapshot matches the engine for 200 users', () => {
     const viaEngine = evaluateAll(flags, user);
     assert.deepEqual(viaSdk, viaEngine, 'mismatch for ' + user);
   }
+});
+
+function makeSdk(dataset, fetchImpl, docExtra, nowFn) {
+  const doc = Object.assign({
+    currentScript: { src: 'https://x.test/sdk.js', dataset: dataset },
+    getElementById: () => null,
+    getElementsByTagName: () => [],
+    visibilityState: 'visible'
+  }, docExtra || {});
+  const store = {};
+  const localStorage = {
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => { store[k] = v; }
+  };
+  const fakeDate = { now: nowFn || (() => Date.now()) };
+  const build = new Function('window', 'document', 'localStorage', 'fetch', 'setTimeout', 'clearTimeout', 'setInterval', 'URL', 'console', 'Date',
+    sdkSource + '\nreturn window.Rayaflow;');
+  const instance = build({ localStorage: localStorage }, doc, localStorage, fetchImpl, setTimeout, clearTimeout, () => 0, URL, console, fakeDate);
+  return { instance, store, doc };
+}
+
+const okFetch = (flags) => () => Promise.resolve({
+  ok: true,
+  json: () => Promise.resolve({ flags: flags })
+});
+
+await checkAsync('sdk live path reports live, caches, and serves the cache offline', async () => {
+  const live = makeSdk({ user: 'u_live' }, okFetch({ a: true, b: false }));
+  await live.instance.ready();
+  assert.equal(live.instance.status(), 'live');
+  assert.equal(live.instance.isOn('a'), true);
+  assert.equal(live.instance.isOn('b'), false);
+  assert.ok(live.store['rayaflow:cache:u_live'], 'the answer was cached');
+
+  const offline = makeSdk({ user: 'u_live' }, () => Promise.reject(new Error('down')));
+  offline.store['rayaflow:cache:u_live'] = live.store['rayaflow:cache:u_live'];
+  // same storage: rebuild with the populated store
+  const reused = (() => {
+    const doc = { currentScript: { src: 'https://x.test/sdk.js', dataset: { user: 'u_live' } }, getElementById: () => null, getElementsByTagName: () => [], visibilityState: 'visible' };
+    const build = new Function('window', 'document', 'localStorage', 'fetch', 'setTimeout', 'clearTimeout', 'setInterval', 'URL', 'console', 'Date',
+      sdkSource + '\nreturn window.Rayaflow;');
+    const reusedStore = { getItem: (k) => live.store[k] || null, setItem: () => {} };
+    return build({ localStorage: reusedStore }, doc, reusedStore, () => Promise.reject(new Error('down')), setTimeout, clearTimeout, () => 0, URL, console, { now: () => Date.now() });
+  })();
+  await reused.ready();
+  assert.equal(reused.status(), 'offline');
+  assert.equal(reused.isOn('a'), true, 'the cached answer is used when the network fails');
+});
+
+await checkAsync('sdk re-reads when the tab comes back after a minute', async () => {
+  let calls = 0;
+  let listener = null;
+  let clock = 1000000;
+  const doc = {
+    currentScript: { src: 'https://x.test/sdk.js', dataset: { user: 'u_refresh' } },
+    getElementById: () => null,
+    getElementsByTagName: () => [],
+    visibilityState: 'visible',
+    addEventListener: (name, fn) => { if (name === 'visibilitychange') listener = fn; }
+  };
+  const build = new Function('window', 'document', 'localStorage', 'fetch', 'setTimeout', 'clearTimeout', 'setInterval', 'URL', 'console', 'Date',
+    sdkSource + '\nreturn window.Rayaflow;');
+  const memStore = { getItem: () => null, setItem: () => {} };
+  const instance = build({ localStorage: memStore }, doc, memStore, () => {
+    calls++;
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({ flags: { a: calls > 1 } }) });
+  }, setTimeout, clearTimeout, () => 0, URL, console, { now: () => clock });
+  await instance.ready();
+  assert.equal(calls, 1);
+  assert.equal(instance.isOn('a'), false);
+  assert.ok(listener, 'the SDK listens for visibility changes');
+
+  clock += 1000;
+  listener();
+  assert.equal(calls, 1, 'no re-read within the minute');
+
+  clock += 61000;
+  listener();
+  assert.equal(calls, 2, 'the tab coming back after a minute re-reads');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(instance.isOn('a'), true);
+});
+
+await check('sdk does not listen when data-refresh is 0', () => {
+  let listener = null;
+  const doc = {
+    currentScript: { src: 'https://x.test/sdk.js', dataset: { user: 'u_off', refresh: '0' } },
+    getElementById: () => null,
+    getElementsByTagName: () => [],
+    visibilityState: 'visible',
+    addEventListener: (name, fn) => { if (name === 'visibilitychange') listener = fn; }
+  };
+  const build = new Function('window', 'document', 'localStorage', 'fetch', 'setTimeout', 'clearTimeout', 'setInterval', 'URL', 'console', 'Date',
+    sdkSource + '\nreturn window.Rayaflow;');
+  const offStore = { getItem: () => null, setItem: () => {} };
+  build({ localStorage: offStore }, doc, offStore, () => Promise.reject(new Error('off')), setTimeout, clearTimeout, () => 0, URL, console, { now: () => Date.now() });
+  assert.equal(listener, null);
 });
 
 // ---------------------------------------------------------------- server
